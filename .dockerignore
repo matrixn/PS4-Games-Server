@@ -4,3 +4,9 @@ dist
 runtime
 data
 config.json
+build
+*.pkg
+*.docker.tar
+.env
+.env.*
+config.json.lock

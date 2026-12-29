@@ -18,6 +18,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `THIRD_PARTY_NOTICES.md`
 - `TODO.md`
 - `WINDOWS.md`
+- `build-local.sh`
 - `cmd/ps4-server/main.go`
 - `cmd/ps4-server/main_test.go`
 - `cmd/ps4-server/service_other.go`

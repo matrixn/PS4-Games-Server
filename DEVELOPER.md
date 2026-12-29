@@ -87,3 +87,36 @@ CI also exports a multi-architecture OCI archive. The runtime image is non-root 
 Keep user-facing installation steps in README/WINDOWS, advanced operations in EXPERT, and development details here. Screenshots in `docs/screenshots/` show the real populated production library/details and a local authenticated example admin panel. Capture the rendered application, keep secret controls empty/closed, and inspect images before committing. No game packages, credentials, setup tokens or browser sessions belong in the repository.
 
 Update the source map and progress records with coherent tested changes. Use targeted checks for documentation and visual changes; use the full Go checks for implementation changes.
+
+## Local Docker build and fork releases
+
+From PowerShell in this checkout, run `wsl -e bash build-local.sh` with Docker
+Engine and GNU Make available in the default WSL distro. The script builds
+`ps4-games-server:local`, checks a disposable container and writes
+`dist/ps4-games-server-local.tar`. Import elsewhere with
+`docker load -i dist/ps4-games-server-local.tar`.
+
+For a persistent local test, put your packages under `runtime/packages/` and run
+the following from this directory in WSL. Open the setup link from the logs.
+Keep the setup token private. The last command stops the stack and keeps its volumes.
+
+```bash
+export IMAGE=ps4-games-server TAG=local BIND_ADDRESS=127.0.0.1
+docker compose up -d --no-build
+docker compose logs ps4-server
+# After testing
+docker compose down
+```
+
+For console access, use a reachable LAN address and set the public URL during
+setup. Check Windows/WSL networking before connecting from another device.
+
+Enable Actions on the fork. Allow the checkout, setup-go, upload-artifact and
+Docker setup-buildx actions. A branch push runs checks without publishing.
+After those pass, push a new tag such as `v0.2.1` on the intended commit.
+The publication job requires contents and packages write access via the built-in
+GITHUB_TOKEN. No Docker Hub credentials are used by CI. The release includes
+six native archives and SHA256SUMS. Pull the matching multi-platform image with
+`docker pull ghcr.io/matrixn/ps4-games-server:0.2.1`. No latest tag is moved.
+Check package visibility for anonymous pulls. For an existing package, grant
+this fork write access under Manage Actions access if needed.
