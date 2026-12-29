@@ -117,6 +117,8 @@ After those pass, push a new tag such as `v0.2.1` on the intended commit.
 The publication job requires contents and packages write access via the built-in
 GITHUB_TOKEN. No Docker Hub credentials are used by CI. The release includes
 six native archives and SHA256SUMS. Pull the matching multi-platform image with
-`docker pull ghcr.io/matrixn/ps4-games-server:0.2.1`. Each stable release also updates the latest tag.
+`docker pull ghcr.io/matrixn/ps4-games-server:0.2.1`. The highest stable version also receives the latest tag.
+Docker publication runs after Linux checks independently of native archives.
+A manual run on main rebuilds the highest stable tag for GHCR only.
 Check package visibility for anonymous pulls. For an existing package, grant
 this fork write access under Manage Actions access if needed.
