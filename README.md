@@ -50,7 +50,7 @@ This example uses the same folder layout as the running NAS. Your packages stay 
 ```yaml
 services:
   ps4-server:
-    image: nulldevil/ps4-games-server:0.2.0
+    image: ghcr.io/matrixn/ps4-games-server:latest
     container_name: ps4-games-server
     user: "1026:100"
     ports:
