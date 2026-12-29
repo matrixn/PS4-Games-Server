@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Apply explicit network listeners and URLs when restarting with an existing config.json. Preserve other saved settings and validate the final port combination.
+
 ## 0.2.0
 
 - Add administrator-only exclusion toggles and persistent is_excluded booleans. Excluded packages remain in web browsing and feeds for clients to filter.

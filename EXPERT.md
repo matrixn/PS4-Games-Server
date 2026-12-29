@@ -20,7 +20,9 @@ Videos already present in a game's `igdb.videos` metadata appear as embedded You
 
 Runtime settings live in one `config.json`. Use Administration for ordinary edits. The [full configuration reference](docs/configuration.md) documents every JSON field and supported environment variable. [config.example.json](config.example.json) is a reference, not a required installation step.
 
-**Environment variables seed missing JSON fields once.** Existing values win on later starts, including `false`, `0`, empty strings and empty arrays. Web edits persist across restarts. Copying an example JSON with empty fields makes those fields present, so environment variables will not replace them.
+Nonempty `PS4_LISTEN`, `PS4_DOWNLOAD_LISTEN`, `PS4_PUBLIC_URL` and `PS4_DOWNLOAD_URL` override saved JSON and are persisted at startup, on init and on scan. Empty or omitted network variables preserve the saved values. In Docker, match the internal port to the listener (for example `3000:8099` with `PS4_LISTEN=:8099`). Use the host port in the public URL.
+
+**Other environment variables seed missing JSON fields once.** Existing values win on later starts, including `false`, `0`, empty strings and empty arrays. Web edits persist across restarts. Copying an example JSON with empty fields makes those fields present, so environment variables will not replace them.
 
 To configure a fresh Docker installation without the wizard, provide these environment entries in addition to the normal paths/listener:
 
@@ -78,7 +80,7 @@ docker compose -f ps4-games-server.yml up -d
 docker compose -f ps4-games-server.yml exec ps4-server ps4-server health -config /config/config.json
 ```
 
-Use `sudo docker-compose` on Synology installations with the older command. The example pins version `0.2.0`; choose a newer version explicitly when updating. Ordinary development uploads do not update `latest`.
+Use `sudo docker-compose` on Synology installations with the older command. The NAS example follows `latest`. Re-pull and recreate the container to update. Ordinary development uploads do not update `latest`.
 
 Stopping or recreating the container keeps bind-mounted data. For named volumes, `docker compose down` retains them; `down -v` deletes them.
 

@@ -156,7 +156,7 @@ function generalFields(parent,c){
  const pub=field(parent,'Public URL for your PS4',c.public_url,'url','The address your PS4 uses to reach this server, for example http://192.168.1.20:8080. Include the published Docker port.');pub.placeholder='http://192.168.1.20:8080';
  const data=field(parent,'Application data folder',c.data_dir,'text','Stores covers and catalogs. Keep /data in Docker; package files stay in your package folder.');
  const advanced=el('details');advanced.append(el('summary','Advanced network and appearance settings'));
- const grid=el('div',undefined,'form-grid'),listen=field(grid,'Web listener',c.listen,'text','Keep :8080 in Docker. The published host port belongs in Public URL.'),dl=field(grid,'Separate download listener',c.download_listen,'text','Optional. Leave blank to use the web listener.');advanced.append(grid);
+ const grid=el('div',undefined,'form-grid'),listen=field(grid,'Web listener',c.listen,'text','In Docker, match the internal port to PS4_LISTEN. The published host port belongs in Public URL.'),dl=field(grid,'Separate download listener',c.download_listen,'text','Optional. Leave blank to use the web listener.');advanced.append(grid);
  const du=field(advanced,'Download public URL',c.download_url,'url','Only needed for a separate download listener.'),bg=field(advanced,'Background image path',c.background);parent.append(advanced);
  return()=>({listen:listen.value,public_url:pub.value.trim().replace(/\/$/,''),data_dir:data.value.trim(),download_listen:dl.value,download_url:du.value.trim().replace(/\/$/,''),background:bg.value});
 }

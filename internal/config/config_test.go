@@ -26,6 +26,7 @@ func TestSeedPresenceAndPassword(t *testing.T) {
 	}
 	c.PublicURL = "http://edited:8080"
 	Save(p, c)
+	t.Setenv("PS4_PUBLIC_URL", "")
 	c, e = Load(p, true)
 	if e != nil || c.PublicURL != "http://edited:8080" {
 		t.Fatal(e, c)
@@ -39,6 +40,36 @@ func TestSeedPresenceAndPassword(t *testing.T) {
 		t.Fatal(s.Mode())
 	}
 }
+func TestNetworkOverridesOnRestart(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	old := Defaults()
+	old.PublicURL = "http://old:8080"
+	old.Scan.Startup = false
+	if err := Save(p, old); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PS4_LISTEN", ":8099")
+	t.Setenv("PS4_PUBLIC_URL", "http://nas:3000")
+	t.Setenv("PS4_DOWNLOAD_LISTEN", ":8080")
+	t.Setenv("PS4_DOWNLOAD_URL", "http://nas:3001")
+	t.Setenv("PS4_SCAN_STARTUP", "true")
+	for _, seed := range []bool{true, false} {
+		c, err := Load(p, seed)
+		if err != nil || c.Listen != ":8099" || c.PublicURL != "http://nas:3000" ||
+			c.DownloadListen != ":8080" || c.DownloadURL != "http://nas:3001" || c.Scan.Startup {
+			t.Fatalf("seed=%v: unexpected network or scan settings: %v", seed, err)
+		}
+	}
+	t.Setenv("PS4_LISTEN", ":8080")
+	if _, err := Load(p, true); err == nil {
+		t.Fatal("duplicate listeners accepted")
+	}
+	t.Setenv("PS4_LISTEN", "")
+	if c, err := Load(p, true); err != nil || c.Listen != ":8099" {
+		t.Fatal("invalid or empty override changed saved port", err)
+	}
+}
+
 func TestValidation(t *testing.T) {
 	c := Defaults()
 	c.PublicURL = "http://0.0.0.0:8080"

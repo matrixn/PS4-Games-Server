@@ -2,7 +2,7 @@
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH
-ARG VERSION=0.2.0
+ARG VERSION=0.2.1
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd ./cmd
@@ -23,7 +23,7 @@ COPY --from=runtime-files /packages /packages
 COPY --from=build /ps4-server /usr/local/bin/ps4-server
 USER 10001:10001
 WORKDIR /data
-ENV PS4_DATA_DIR=/data PS4_LISTEN=:8080
+ENV PS4_DATA_DIR=/data
 EXPOSE 8080
 VOLUME ["/config", "/data"]
 HEALTHCHECK --interval=30s --timeout=6s --start-period=10s CMD ["/usr/local/bin/ps4-server", "health", "-config", "/config/config.json"]

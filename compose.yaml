@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0-only
 services:
   ps4-server:
-    image: ${IMAGE:-nulldevil/ps4-games-server}:${TAG:-0.2.0}
+    image: ${IMAGE:-ghcr.io/matrixn/ps4-games-server}:${TAG:-0.2.1}
     build:
       context: .
       args:
-        VERSION: ${VERSION:-0.2.0}
+        VERSION: ${VERSION:-0.2.1}
     user: "${PUID:-10001}:${PGID:-10001}"
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080"
     environment:
       PS4_DATA_DIR: /data
       PS4_LISTEN: :8080
-      # These are seeds only. Existing JSON settings win, including false/zero/empty values.
+      # Nonempty listeners and URLs override JSON. Other variables seed missing keys.
       # Blank values below do not configure credentials. Omit them to use the wizard.
       PS4_PUBLIC_URL: ${PS4_PUBLIC_URL:-}
       PS4_ADMIN_USERNAME: ${PS4_ADMIN_USERNAME:-}

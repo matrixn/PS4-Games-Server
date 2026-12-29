@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-VERSION ?= 0.2.0
-IMAGE ?= nulldevil/ps4-games-server
+VERSION ?= 0.2.1
+IMAGE ?= ghcr.io/matrixn/ps4-games-server
 TAG ?= $(VERSION)
 STABLE ?= 0
 BUILDER ?= ps4-games-server-release
