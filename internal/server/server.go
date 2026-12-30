@@ -104,6 +104,9 @@ type App struct {
 	videoBusy   map[string]bool
 	videoMu     sync.Mutex
 	videoTask   bool
+	hlsMu       sync.Mutex
+	hlsActive   map[string]bool
+	hlsErr      map[string]string
 	taskMu      sync.Mutex
 	taskStates  map[string]*taskStatus
 	apiLogs     []apiLogEntry
@@ -126,7 +129,7 @@ func New(ctx context.Context, path string, c config.Config) (*App, error) {
 	ctx, stop := context.WithCancel(ctx)
 	e.Enricher = metadata.New()
 	e.RestoreMetadata(ctx, c)
-	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}, taskStates: map[string]*taskStatus{}}
+	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}, hlsActive: map[string]bool{}, hlsErr: map[string]string{}, taskStates: map[string]*taskStatus{}}
 	if !c.Configured {
 		a.token = config.Token()
 	}
@@ -448,6 +451,14 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 				return
 			}
 			a.videoPlay(w, r)
+			return
+		}
+		if strings.HasPrefix(p, "/hls/") {
+			if r.Method != "GET" && r.Method != "HEAD" {
+				fail(w, 405, "GET or HEAD required")
+				return
+			}
+			a.hlsServe(w, r)
 			return
 		}
 		if strings.HasPrefix(p, "/watch/") {
@@ -1735,6 +1746,206 @@ func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) 
 	return checked, updated
 }
 
+var validHLSSegment = regexp.MustCompile(`^seg[0-9]{1,6}\.ts$`)
+
+func hlsVideoDir(c config.Config, id string) string {
+	return filepath.Join(videoCacheDir(c), "hls", id)
+}
+
+func hlsPlaylistReady(c config.Config, id string) (string, bool, bool) {
+	p := filepath.Join(hlsVideoDir(c, id), "index.m3u8")
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return p, false, false
+	}
+	s := string(data)
+	hasSeg := strings.Contains(s, ".ts")
+	done := strings.Contains(s, "#EXT-X-ENDLIST")
+	return p, hasSeg, done
+}
+
+func (a *App) startHLSSession(c config.Config, id string) {
+	a.hlsMu.Lock()
+	if a.hlsActive == nil {
+		a.hlsActive = map[string]bool{}
+	}
+	if a.hlsErr == nil {
+		a.hlsErr = map[string]string{}
+	}
+	if a.hlsActive[id] {
+		a.hlsMu.Unlock()
+		return
+	}
+	a.hlsActive[id] = true
+	delete(a.hlsErr, id)
+	a.hlsMu.Unlock()
+
+	go func() {
+		started := time.Now()
+		setErr := func(msg string) {
+			a.hlsMu.Lock()
+			a.hlsErr[id] = msg
+			delete(a.hlsActive, id)
+			a.hlsMu.Unlock()
+			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "hls", Status: 502, DurationMs: time.Since(started).Milliseconds(), Error: msg})
+		}
+		ytdlpBin, err := exec.LookPath("yt-dlp")
+		if err != nil {
+			setErr("yt-dlp is not available on this server")
+			return
+		}
+		ffmpegBin, err := exec.LookPath("ffmpeg")
+		if err != nil {
+			setErr("ffmpeg is not available on this server")
+			return
+		}
+		dir := hlsVideoDir(c, id)
+		_ = os.RemoveAll(dir)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			setErr("cannot create HLS dir: " + err.Error())
+			return
+		}
+		cmdCtx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
+		const fmtSpec = "bestvideo[height=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]"
+		cmd := exec.CommandContext(cmdCtx, ytdlpBin, "--js-runtimes", "node", "--no-warnings", "-f", fmtSpec, "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if len(msg) > 240 {
+				msg = msg[:240]
+			}
+			setErr("HLS yt-dlp failed: " + msg)
+			return
+		}
+		var urls []string
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			u := strings.TrimSpace(line)
+			if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) == 0 {
+			setErr("HLS yt-dlp returned no stream URLs")
+			return
+		}
+		playlist := filepath.Join(dir, "index.m3u8")
+		segPattern := filepath.Join(dir, "seg%03d.ts")
+		args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+		if len(urls) >= 2 {
+			args = append(args, "-i", urls[0], "-i", urls[1], "-map", "0:v:0", "-map", "1:a:0")
+		} else {
+			args = append(args, "-i", urls[0])
+		}
+		args = append(args,
+			"-c", "copy",
+			"-bsf:v", "h264_mp4toannexb",
+			"-f", "hls",
+			"-hls_time", "3",
+			"-hls_list_size", "0",
+			"-hls_flags", "independent_segments",
+			"-hls_segment_filename", segPattern,
+			playlist,
+		)
+		ffCtx, ffCancel := context.WithTimeout(a.ctx, 10*time.Minute)
+		defer ffCancel()
+		ffCmd := exec.CommandContext(ffCtx, ffmpegBin, args...)
+		ffOut, err := ffCmd.CombinedOutput()
+		a.hlsMu.Lock()
+		delete(a.hlsActive, id)
+		if err != nil {
+			msg := strings.TrimSpace(string(ffOut))
+			if len(msg) > 240 {
+				msg = msg[:240]
+			}
+			a.hlsErr[id] = "HLS ffmpeg failed: " + msg
+			a.hlsMu.Unlock()
+			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "hls", Status: 502, DurationMs: time.Since(started).Milliseconds(), Error: msg})
+			return
+		}
+		a.hlsMu.Unlock()
+		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "hls", Status: 200, Cached: false, DurationMs: time.Since(started).Milliseconds()})
+	}()
+}
+
+func (a *App) hlsServe(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/hls/")
+	parts := strings.Split(rel, "/")
+	if len(parts) != 2 || !validYouTubeID.MatchString(parts[0]) {
+		fail(w, 400, "invalid HLS path")
+		return
+	}
+	id, file := parts[0], parts[1]
+	c := a.Config()
+	if file == "index.m3u8" {
+		p, hasSeg, done := hlsPlaylistReady(c, id)
+		if !done && !hasSeg {
+			a.startHLSSession(c, id)
+			deadline := time.Now().Add(40 * time.Second)
+			for time.Now().Before(deadline) {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(350 * time.Millisecond):
+				}
+				p, hasSeg, done = hlsPlaylistReady(c, id)
+				if hasSeg || done {
+					break
+				}
+				a.hlsMu.Lock()
+				errMsg := a.hlsErr[id]
+				active := a.hlsActive[id]
+				a.hlsMu.Unlock()
+				if errMsg != "" && !active {
+					fail(w, 502, errMsg)
+					return
+				}
+			}
+			if !hasSeg && !done {
+				fail(w, 504, "HLS stream timed out waiting for first segment")
+				return
+			}
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			fail(w, 404, "HLS playlist missing")
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		if done {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if r.Method == "HEAD" {
+			w.WriteHeader(200)
+			return
+		}
+		_, _ = w.Write(data)
+		return
+	}
+	if !validHLSSegment.MatchString(file) {
+		fail(w, 400, "invalid HLS segment")
+		return
+	}
+	segPath := filepath.Join(hlsVideoDir(c, id), file)
+	f, err := os.Open(segPath)
+	if err != nil {
+		fail(w, 404, "HLS segment not ready")
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		fail(w, 404, "HLS segment unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeContent(w, r, file, fi.ModTime(), f)
+}
+
 func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/watch/"))
 	id = strings.TrimSuffix(id, "/")
@@ -1742,12 +1953,19 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid YouTube video ID")
 		return
 	}
-	_, cachedOnDisk := videoCacheReady(a.Config(), id)
+	c := a.Config()
+	_, mp4Cached := videoCacheReady(c, id)
+	_, hlsHasSeg, hlsDone := hlsPlaylistReady(c, id)
 	initialSrc := ""
-	initialMsg := "Preparing 1080p video from Playarr (first load caches locally)…"
-	if cachedOnDisk {
+	initialMsg := "Starting 1080p HLS stream…"
+	if mp4Cached {
 		initialSrc = fmt.Sprintf(` src="/video/play/%s.mp4" autoplay`, id)
 		initialMsg = "Starting instant 1080p playback…"
+	} else if hlsDone {
+		initialSrc = fmt.Sprintf(` src="/hls/%s/index.m3u8" autoplay`, id)
+		initialMsg = "Starting instant 1080p HLS playback…"
+	} else if hlsHasSeg {
+		initialSrc = fmt.Sprintf(` src="/hls/%s/index.m3u8" autoplay`, id)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -1782,7 +2000,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 <body>
 <div class="wrap">
   <header class="bar">
-    <div class="brand">Playarr Player <span class="qbadge">1080p</span></div>
+    <div class="brand">Playarr Player <span class="qbadge">1080p HLS</span></div>
     <div class="hint">Close browser (O) to return to Playarr</div>
   </header>
   <main class="stage">
@@ -1800,8 +2018,9 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 <script>
 (function() {
   var id = '%s';
-  var cached = %t;
+  var hasInitial = %t;
   var v = document.getElementById('v'), st = document.getElementById('st');
+  var triedFallback = false;
   function show(msg) { st.textContent = msg; st.className = 'status show'; }
   function hide() { st.className = 'status'; }
   function tryPlay() {
@@ -1810,36 +2029,37 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
       if (p && typeof p.catch === 'function') p.catch(function(){});
     } catch(e) {}
   }
-  v.addEventListener('playing', hide);
-  v.addEventListener('canplay', function() { hide(); tryPlay(); });
-  v.addEventListener('waiting', function() { show('Buffering…'); });
-  v.addEventListener('error', function() {
-    var code = v.error ? v.error.code : 0;
-    show('Video error (code ' + code + '). Press Play or check Video Logs.');
-  });
-  function startStream() {
+  function fallbackMP4() {
+    if (triedFallback) return;
+    triedFallback = true;
+    show('Switching to MP4 fallback…');
     v.src = '/video/play/' + id + '.mp4';
     v.load();
     tryPlay();
   }
-  if (cached) {
+  v.addEventListener('playing', hide);
+  v.addEventListener('canplay', function() { hide(); tryPlay(); });
+  v.addEventListener('waiting', function() { show('Buffering…'); });
+  v.addEventListener('error', function() {
+    if (!triedFallback && v.src && v.src.indexOf('/hls/') !== -1) {
+      fallbackMP4();
+      return;
+    }
+    var code = v.error ? v.error.code : 0;
+    show('Video error (code ' + code + '). Press Play or check Video Logs.');
+  });
+  if (hasInitial) {
     tryPlay();
   } else {
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', '/video/stream?id=' + encodeURIComponent(id), true);
-    xhr.timeout = 180000;
-    xhr.onreadystatechange = function() {
-      if (xhr.readyState !== 4) return;
-      if (xhr.status >= 200 && xhr.status < 300) {
-        show('Starting 1080p playback…');
-        startStream();
-      } else {
-        show('Could not prepare 1080p video (HTTP ' + xhr.status + '). Check server Video Logs.');
-      }
-    };
-    xhr.onerror = function() { show('Network error reaching Playarr server.'); };
-    xhr.ontimeout = function() { show('Timed out preparing video stream.'); };
-    xhr.send();
+    var nativeHLS = v.canPlayType('application/vnd.apple.mpegurl') !== '' || v.canPlayType('application/x-mpegURL') !== '';
+    if (nativeHLS) {
+      show('Starting 1080p HLS live stream…');
+      v.src = '/hls/' + id + '/index.m3u8';
+      v.load();
+      tryPlay();
+    } else {
+      fallbackMP4();
+    }
   }
   document.getElementById('b-back').onclick = function() { try { v.currentTime = Math.max(0, v.currentTime - 10); } catch(e){} };
   document.getElementById('b-fwd').onclick = function() { try { v.currentTime = v.currentTime + 10; } catch(e){} };
@@ -1858,7 +2078,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 })();
 </script>
 </body>
-</html>`, initialSrc, initialMsg, id, cachedOnDisk)
+</html>`, initialSrc, initialMsg, id, mp4Cached || hlsDone || hlsHasSeg)
 	_, _ = w.Write([]byte(html))
 }
 
