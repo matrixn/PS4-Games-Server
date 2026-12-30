@@ -1026,14 +1026,19 @@ func (a *App) recordHistory(pkgPath, remoteAddr string) {
 	if err != nil {
 		ip = remoteAddr
 	}
+	dataDir := a.Config().DataDir
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	items := a.loadHistory()
+	path := filepath.Join(dataDir, "history.json")
+	var items []historyEntry
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &items)
+	}
 	items = append([]historyEntry{{Time: time.Now().UTC().Format(time.RFC3339), Path: pkgPath, IP: ip}}, items...)
 	if len(items) > 200 {
 		items = items[:200]
 	}
-	_ = storage.JSON(filepath.Join(a.Config().DataDir, "history.json"), items)
+	_ = storage.JSON(path, items)
 }
 
 func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
