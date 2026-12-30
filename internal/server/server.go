@@ -24,6 +24,7 @@ import (
 	"ps4server/internal/storage"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,16 @@ type session struct {
 type attempt struct {
 	Count int
 	Since time.Time
+}
+type videoLogEntry struct {
+	Time       string `json:"time"`
+	VideoID    string `json:"video_id"`
+	IP         string `json:"ip"`
+	Status     int    `json:"status"`
+	Cached     bool   `json:"cached"`
+	DurationMs int64  `json:"duration_ms"`
+	Error      string `json:"error,omitempty"`
+	Stack      string `json:"stack,omitempty"`
 }
 type apiLogEntry struct {
 	Time       string `json:"time"`
@@ -78,6 +89,7 @@ type App struct {
 	attempts    map[string]attempt
 	streamCache map[string]cachedStream
 	apiLogs     []apiLogEntry
+	videoLogs   []videoLogEntry
 	ctx         context.Context
 	stop        context.CancelFunc
 	dataLock    *storage.Lock
@@ -703,6 +715,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, out)
 			return
 		}
+	case "video-logs":
+		if r.Method == "GET" {
+			a.mu.Lock()
+			out := make([]videoLogEntry, len(a.videoLogs))
+			copy(out, a.videoLogs)
+			a.mu.Unlock()
+			jsonOut(w, 200, out)
+			return
+		}
 	}
 	fail(w, 404, "unknown endpoint or method")
 }
@@ -1188,15 +1209,42 @@ func serveFile(w http.ResponseWriter, r *http.Request, root, rel string) {
 
 var validYouTubeID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
+func (a *App) addVideoLog(entry videoLogEntry) {
+	a.mu.Lock()
+	a.videoLogs = append(a.videoLogs, entry)
+	if len(a.videoLogs) > 200 {
+		a.videoLogs = a.videoLogs[len(a.videoLogs)-200:]
+	}
+	a.mu.Unlock()
+}
+
 func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	logErr := func(status int, msg string) {
+		a.addVideoLog(videoLogEntry{
+			Time:       time.Now().UTC().Format(time.RFC3339),
+			VideoID:    id,
+			IP:         ip,
+			Status:     status,
+			DurationMs: time.Since(started).Milliseconds(),
+			Error:      msg,
+			Stack:      string(debug.Stack()),
+		})
+		fail(w, status, msg)
+	}
 	if !validYouTubeID.MatchString(id) {
-		fail(w, 400, "invalid YouTube video ID")
+		logErr(400, "invalid YouTube video ID")
 		return
 	}
 	a.mu.Lock()
 	if cached, ok := a.streamCache[id]; ok && time.Now().Before(cached.Expires) {
 		a.mu.Unlock()
+		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: true, DurationMs: time.Since(started).Milliseconds()})
 		if r.URL.Query().Get("redirect") == "1" {
 			http.Redirect(w, r, cached.URL, http.StatusFound)
 			return
@@ -1207,10 +1255,10 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	bin, err := exec.LookPath("yt-dlp")
 	if err != nil {
-		fail(w, 503, "yt-dlp is not available on this server")
+		logErr(503, "yt-dlp is not available on this server")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--js-runtimes", "node", "--no-warnings", "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
 	out, err := cmd.CombinedOutput()
@@ -1219,17 +1267,17 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 		if len(msg) > 240 {
 			msg = msg[:240]
 		}
-		fail(w, 502, "failed to resolve video stream: "+msg)
+		logErr(502, "failed to resolve video stream: "+msg)
 		return
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) == 0 || lines[0] == "" {
-		fail(w, 502, "no stream URL returned")
+		logErr(502, "no stream URL returned")
 		return
 	}
 	streamURL := strings.TrimSpace(lines[0])
 	if !strings.HasPrefix(streamURL, "https://") && !strings.HasPrefix(streamURL, "http://") {
-		fail(w, 502, "unexpected stream URL")
+		logErr(502, "unexpected stream URL")
 		return
 	}
 	a.mu.Lock()
@@ -1245,6 +1293,7 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 	}
 	a.streamCache[id] = cachedStream{URL: streamURL, Expires: time.Now().Add(45 * time.Minute)}
 	a.mu.Unlock()
+	a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: false, DurationMs: time.Since(started).Milliseconds()})
 	if r.URL.Query().Get("redirect") == "1" {
 		http.Redirect(w, r, streamURL, http.StatusFound)
 		return

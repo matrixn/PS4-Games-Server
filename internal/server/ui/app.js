@@ -811,10 +811,21 @@ async function admin(){
   },'primary'));
   apiPanel.append(apiBar,apiPre);
   modeRow.append(
-   button('Server Logs',()=>{logPanel.hidden=false;apiPanel.hidden=true},'primary'),
-   button('API Access Logs',()=>{logPanel.hidden=true;apiPanel.hidden=false;loadApiLogs()})
+   button('Server Logs',()=>{logPanel.hidden=false;apiPanel.hidden=true;vidPanel.hidden=true},'primary'),
+   button('API Access Logs',()=>{logPanel.hidden=true;apiPanel.hidden=false;vidPanel.hidden=true;loadApiLogs()}),
+   button('Video Logs',()=>{logPanel.hidden=true;apiPanel.hidden=true;vidPanel.hidden=false;loadVidLogs()})
   );
-  content.append(modeRow,apiPanel);
+  const vidPanel=el('div',undefined,'panel');vidPanel.hidden=true;
+  const vidPre=el('pre',undefined,'server-log');vidPre.setAttribute('role','log');
+  async function loadVidLogs(){
+   try{
+    const list=await api('video-logs','GET',undefined,true);
+    vidPre.textContent=list.length?list.map(e=>`${e.time} [${e.status}] id=${e.video_id} ip=${e.ip} cached=${e.cached} ${e.duration_ms}ms${e.error?'\n  ERROR: '+e.error:''}${e.stack?'\n  STACK:\n'+e.stack:''}`).join('\n---\n'):'No video stream logs yet.';
+    vidPre.scrollTop=vidPre.scrollHeight;
+   }catch{}
+  }
+  vidPanel.append(button('Refresh Video Logs',loadVidLogs,'primary'),vidPre);
+  content.append(modeRow,apiPanel,vidPanel);
   const logPanel=el('div',undefined,'panel'),bar=el('div',undefined,'logs-toolbar'),info=el('span',undefined,'muted'),btns=el('div',undefined,'row');
   const filter=el('select');filter.style.width='auto';
   for(const lvl of [['','All Levels'],['error','Errors'],['warn','Warnings'],['info','Info']]) {const o=el('option',lvl[1]);o.value=lvl[0];filter.append(o)}
