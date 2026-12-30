@@ -30,6 +30,9 @@ import (
 	"time"
 )
 
+// Version is set from main.version at startup so the UI always matches the build tag.
+var Version = "dev"
+
 //go:embed ui/*
 var assets embed.FS
 
@@ -249,7 +252,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		}
 		p := r.URL.Path
 		if p == "/health" {
-			jsonOut(w, 200, map[string]string{"status": "ok"})
+			jsonOut(w, 200, map[string]string{"status": "ok", "version": Version})
 			return
 		}
 		if p == "/video/stream" {
@@ -324,6 +327,7 @@ func (a *App) asset(w http.ResponseWriter, r *http.Request, name string) {
 	case ".html":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		b = bytes.ReplaceAll(b, []byte("__PLAYARR_VERSION__"), []byte(Version))
 	case ".js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	case ".css":

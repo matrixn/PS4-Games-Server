@@ -27,6 +27,7 @@ import (
 var version = "0.2.1"
 
 func main() {
+	server.Version = version
 	if e := entry(); e != nil {
 		fmt.Fprintln(os.Stderr, "Error:", e)
 		os.Exit(1)
