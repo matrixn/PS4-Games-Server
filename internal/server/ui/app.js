@@ -349,9 +349,81 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
    gal.append(gg);
   }
   if(vidsList.length){
-   const vw=el('div',undefined,'gallery-videos');
-   appendVideos(vw,vidsList);
-   gal.append(vw);
+   const parsedVids=[],seenV=new Set();
+   const detectVideoType=n=>{
+    const s=String(n||'').toLowerCase();
+    if(s.includes('walkthrough')||s.includes('guide'))return 'Walkthrough';
+    if(s.includes('gameplay'))return 'Gameplay';
+    if(s.includes('teaser'))return 'Teaser';
+    if(s.includes('launch'))return 'Launch Trailer';
+    if(s.includes('trailer'))return 'Trailer';
+    if(s.includes('review'))return 'Review';
+    return 'Video';
+   };
+   for(const v of vidsList){
+    const id=youtubeID(v);if(!id||seenV.has(id))continue;seenV.add(id);
+    const name=typeof v?.name==='string'&&v.name.trim()?v.name.trim():'Game video';
+    parsedVids.push({id,name,type:detectVideoType(name)});
+   }
+   if(parsedVids.length){
+    const openVideoModal=(startIdx)=>{
+     let idx=startIdx;
+     const d=el('dialog',undefined,'hero-dialog video-modal');
+     const head=el('div',undefined,'video-modal-head');
+     const titleWrap=el('div',undefined,'video-modal-title');
+     const typeBadge=el('span',undefined,'badge type-update');
+     const titleTxt=el('span');
+     titleWrap.append(typeBadge,titleTxt);
+     const closeBtn=button('✕ Close',()=>{d.close();d.remove()});
+     head.append(titleWrap,closeBtn);
+     const frame=el('iframe',undefined,'video-modal-frame');
+     frame.allow='autoplay; encrypted-media; fullscreen; picture-in-picture';
+     frame.allowFullscreen=true;frame.referrerPolicy='strict-origin-when-cross-origin';
+     const nav=el('div',undefined,'video-modal-nav');
+     const prevBtn=el('button','← Previous');prevBtn.type='button';
+     const counter=el('span',undefined,'muted');
+     const nextBtn=el('button','Next →');nextBtn.type='button';
+     function renderVid(){
+      const cur=parsedVids[idx];
+      const prev=parsedVids[(idx-1+parsedVids.length)%parsedVids.length];
+      const next=parsedVids[(idx+1)%parsedVids.length];
+      typeBadge.textContent=cur.type;
+      titleTxt.textContent=cur.name;
+      frame.src=`https://www.youtube-nocookie.com/embed/${cur.id}?autoplay=1&playsinline=1`;
+      frame.title=cur.name;
+      counter.textContent=`${idx+1} / ${parsedVids.length}`;
+      prevBtn.title=`Previous [${prev.type}]: ${prev.name}`;
+      nextBtn.title=`Next [${next.type}]: ${next.name}`;
+      prevBtn.disabled=parsedVids.length<2;
+      nextBtn.disabled=parsedVids.length<2;
+     }
+     prevBtn.onclick=()=>{idx=(idx-1+parsedVids.length)%parsedVids.length;renderVid()};
+     nextBtn.onclick=()=>{idx=(idx+1)%parsedVids.length;renderVid()};
+     d.addEventListener('keydown',ev=>{
+      if(ev.key==='ArrowLeft'&&parsedVids.length>1)prevBtn.click();
+      if(ev.key==='ArrowRight'&&parsedVids.length>1)nextBtn.click();
+     });
+     d.addEventListener('close',()=>{frame.src='';d.remove()});
+     nav.append(prevBtn,counter,nextBtn);
+     d.append(head,frame,nav);
+     document.body.append(d);renderVid();d.showModal();
+    };
+    const vg=el('div',undefined,'video-grid');
+    parsedVids.forEach((v,i)=>{
+     const card=el('button',undefined,'video-card');card.type='button';
+     const tw=el('div',undefined,'video-thumb-wrap');
+     const img=el('img');img.src=`https://img.youtube.com/vi/${v.id}/hqdefault.jpg`;img.loading='lazy';img.alt=v.name;
+     const pb=el('div',undefined,'video-play-btn');pb.innerHTML='<span class="video-play-circle">▶</span>';
+     tw.append(img,pb);
+     const bd=el('div',undefined,'video-card-body');
+     const badge=el('span',v.type,'badge type-update');badge.style.alignSelf='flex-start';
+     bd.append(badge,el('span',v.name,'video-card-title'));
+     card.append(tw,bd);
+     card.onclick=()=>openVideoModal(i);
+     vg.append(card);
+    });
+    gal.append(el('div',t('details.videos','Videos'),'section-kicker'),vg);
+   }
   }
   body.append(gal);
  }
