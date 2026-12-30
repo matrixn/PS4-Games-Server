@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +89,9 @@ type App struct {
 	sessions    map[string]session
 	attempts    map[string]attempt
 	streamCache map[string]cachedStream
+	videoBusy   map[string]bool
+	videoMu     sync.Mutex
+	videoTask   bool
 	apiLogs     []apiLogEntry
 	videoLogs   []videoLogEntry
 	ctx         context.Context
@@ -108,7 +112,7 @@ func New(ctx context.Context, path string, c config.Config) (*App, error) {
 	ctx, stop := context.WithCancel(ctx)
 	e.Enricher = metadata.New()
 	e.RestoreMetadata(ctx, c)
-	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}}
+	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}}
 	if !c.Configured {
 		a.token = config.Token()
 	}
@@ -150,6 +154,7 @@ func (a *App) Schedule() {
 func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 	last := started
 	lastImageCache := started
+	lastVideoCache := started.Add(-57 * time.Minute) // Run initial 1080p pre-cache ~3 min after startup
 	if c := a.Config(); c.Configured && c.Scan.Startup {
 		a.Engine().Start(a.ctx, c, false)
 	}
@@ -171,6 +176,10 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 			if c.Configured && now.Sub(lastImageCache) >= time.Hour {
 				lastImageCache = now
 				go a.cacheArtworkTask(a.ctx, c, false)
+			}
+			if c.Configured && now.Sub(lastVideoCache) >= time.Hour {
+				lastVideoCache = now
+				go a.cacheVideosTask(a.ctx, c, false)
 			}
 		}
 	}
@@ -659,6 +668,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true},
 				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false},
 				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true},
+				{"id": "cache-videos", "name": "Pre-cache Missing Videos (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false},
+				{"id": "cache-videos-force", "name": "Refresh All Videos (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true},
 			})
 			return
 		}
@@ -672,6 +683,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			}
 			checked, updated := a.cacheArtworkTask(r.Context(), a.Config(), b.Force)
 			jsonOut(w, 200, map[string]any{"checked": checked, "updated": updated, "force": b.Force})
+			return
+		}
+	case "tasks/cache-videos":
+		if r.Method == "POST" {
+			var b struct {
+				Force bool `json:"force"`
+			}
+			if !decode(w, r, &b) {
+				return
+			}
+			go a.cacheVideosTask(a.ctx, a.Config(), b.Force)
+			jsonOut(w, 200, map[string]any{"started": true, "force": b.Force})
 			return
 		}
 	case "metadata/overrides":
@@ -1280,12 +1303,234 @@ func (a *App) resolveYouTubeStream(ctx context.Context, id string) (string, bool
 	return streamURL, false, nil
 }
 
+func videoCacheDir(c config.Config) string {
+	return filepath.Join(c.DataDir, "videos")
+}
+
+func videoCachePath(c config.Config, id string) string {
+	return filepath.Join(videoCacheDir(c), id+".mp4")
+}
+
+func videoCacheReady(c config.Config, id string) (string, bool) {
+	p := videoCachePath(c, id)
+	fi, err := os.Stat(p)
+	if err != nil || fi.Size() < 64*1024 {
+		return "", false
+	}
+	return p, true
+}
+
+func videoCacheMaxBytes() int64 {
+	if raw := strings.TrimSpace(os.Getenv("PS4_VIDEO_CACHE_MAX_GB")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			return n * 1024 * 1024 * 1024
+		}
+	}
+	return 4 * 1024 * 1024 * 1024 // 4 GiB default
+}
+
+func videoCacheTotalBytes(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mp4") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			total += fi.Size()
+		}
+	}
+	return total
+}
+
+func (a *App) ensureCachedVideo1080p(ctx context.Context, c config.Config, id string, force bool) (string, bool, error) {
+	if !validYouTubeID.MatchString(id) {
+		return "", false, fmt.Errorf("invalid YouTube video ID")
+	}
+	if !force {
+		if p, ok := videoCacheReady(c, id); ok {
+			return p, true, nil
+		}
+	}
+	ytdlpBin, err := exec.LookPath("yt-dlp")
+	if err != nil {
+		return "", false, fmt.Errorf("yt-dlp is not available on this server")
+	}
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return "", false, fmt.Errorf("ffmpeg is not available on this server")
+	}
+	dir := videoCacheDir(c)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", false, err
+	}
+	// Prevent duplicate concurrent downloads of the same video ID.
+	a.videoMu.Lock()
+	if a.videoBusy == nil {
+		a.videoBusy = map[string]bool{}
+	}
+	for a.videoBusy[id] {
+		a.videoMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		if p, ok := videoCacheReady(c, id); ok {
+			return p, true, nil
+		}
+		a.videoMu.Lock()
+	}
+	a.videoBusy[id] = true
+	a.videoMu.Unlock()
+	defer func() {
+		a.videoMu.Lock()
+		delete(a.videoBusy, id)
+		a.videoMu.Unlock()
+	}()
+	if !force {
+		if p, ok := videoCacheReady(c, id); ok {
+			return p, true, nil
+		}
+	}
+	dst := videoCachePath(c, id)
+	tmp := dst + ".part"
+	_ = os.Remove(tmp)
+	cmdCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+	// Download & losslessly remux (no re-encode) true 1080p H.264 + AAC into a faststart MP4.
+	const fmtSpec = "bestvideo[height=1080][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height>=1080][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]"
+	cmd := exec.CommandContext(cmdCtx, ytdlpBin,
+		"--js-runtimes", "node",
+		"--no-warnings",
+		"--ffmpeg-location", ffmpegBin,
+		"-f", fmtSpec,
+		"--merge-output-format", "mp4",
+		"--postprocessor-args", "ffmpeg:-movflags +faststart",
+		"--no-playlist",
+		"-o", tmp,
+		"https://www.youtube.com/watch?v="+id,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		_ = os.Remove(tmp)
+		msg := strings.TrimSpace(string(out))
+		if len(msg) > 260 {
+			msg = msg[:260]
+		}
+		return "", false, fmt.Errorf("1080p cache failed: %s", msg)
+	}
+	fi, err := os.Stat(tmp)
+	if err != nil || fi.Size() < 64*1024 {
+		_ = os.Remove(tmp)
+		return "", false, fmt.Errorf("1080p cache produced empty file")
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", false, err
+	}
+	return dst, false, nil
+}
+
+func (a *App) collectLibraryVideoIDs(c config.Config) []string {
+	var firstPass, rest []string
+	seen := map[string]bool{}
+	for _, cat := range a.Engine().Catalogs(c) {
+		for _, rec := range cat.Data {
+			if rec.Type != "game" || rec.IGDB == nil {
+				continue
+			}
+			raw, ok := rec.IGDB["videos"].([]any)
+			if !ok {
+				continue
+			}
+			addedFirst := false
+			for _, v := range raw {
+				m, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				id, _ := m["video_id"].(string)
+				id = strings.TrimSpace(id)
+				if !validYouTubeID.MatchString(id) || seen[id] {
+					continue
+				}
+				seen[id] = true
+				if !addedFirst {
+					firstPass = append(firstPass, id)
+					addedFirst = true
+				} else {
+					rest = append(rest, id)
+				}
+			}
+		}
+	}
+	return append(firstPass, rest...)
+}
+
+func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) (int, int) {
+	a.videoMu.Lock()
+	if a.videoTask {
+		a.videoMu.Unlock()
+		return 0, 0
+	}
+	a.videoTask = true
+	a.videoMu.Unlock()
+	defer func() {
+		a.videoMu.Lock()
+		a.videoTask = false
+		a.videoMu.Unlock()
+	}()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return 0, 0
+	}
+	dir := videoCacheDir(c)
+	_ = os.MkdirAll(dir, 0700)
+	maxBytes := videoCacheMaxBytes()
+	checked, updated := 0, 0
+	for _, id := range a.collectLibraryVideoIDs(c) {
+		select {
+		case <-ctx.Done():
+			return checked, updated
+		default:
+		}
+		if !force && videoCacheTotalBytes(dir) >= maxBytes {
+			return checked, updated
+		}
+		checked++
+		if !force {
+			if _, ok := videoCacheReady(c, id); ok {
+				continue
+			}
+		}
+		started := time.Now()
+		_, _, err := a.ensureCachedVideo1080p(ctx, c, id, force)
+		if err != nil {
+			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 502, DurationMs: time.Since(started).Milliseconds(), Error: err.Error()})
+			continue
+		}
+		updated++
+		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 200, Cached: false, DurationMs: time.Since(started).Milliseconds()})
+	}
+	return checked, updated
+}
+
 func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/watch/"))
 	id = strings.TrimSuffix(id, "/")
 	if !validYouTubeID.MatchString(id) {
 		fail(w, 400, "invalid YouTube video ID")
 		return
+	}
+	_, cachedOnDisk := videoCacheReady(a.Config(), id)
+	initialSrc := ""
+	initialMsg := "Preparing 1080p video from Playarr (first load caches locally)…"
+	if cachedOnDisk {
+		initialSrc = fmt.Sprintf(` src="/video/play/%s.mp4" autoplay`, id)
+		initialMsg = "Starting instant 1080p playback…"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -1306,6 +1551,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
   .wrap { display: flex; flex-direction: column; width: 100%%; height: 100%%; }
   .bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; background: linear-gradient(90deg, #003791 0%%, #0070D1 100%%); flex-shrink: 0; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
+  .qbadge { background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.35); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
   .hint { font-size: 13px; color: rgba(255,255,255,0.88); }
   .stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; min-height: 0; }
   video { width: 100%%; height: 100%%; object-fit: contain; background: #000; outline: none; }
@@ -1319,12 +1565,12 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 <body>
 <div class="wrap">
   <header class="bar">
-    <div class="brand">Playarr Player</div>
+    <div class="brand">Playarr Player <span class="qbadge">1080p</span></div>
     <div class="hint">Close browser (O) to return to Playarr</div>
   </header>
   <main class="stage">
-    <video id="v" controls playsinline preload="auto"></video>
-    <div id="st" class="status show">Preparing stream from Playarr (first load may take ~15s)…</div>
+    <video id="v"%s controls playsinline preload="auto"></video>
+    <div id="st" class="status show">%s</div>
   </main>
   <div class="controls">
     <button class="btn" id="b-back" type="button">⏪ -10s</button>
@@ -1337,6 +1583,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 <script>
 (function() {
   var id = '%s';
+  var cached = %t;
   var v = document.getElementById('v'), st = document.getElementById('st');
   function show(msg) { st.textContent = msg; st.className = 'status show'; }
   function hide() { st.className = 'status'; }
@@ -1358,22 +1605,25 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
     v.load();
     tryPlay();
   }
-  // Pre-warm yt-dlp URL cache using XHR (works on older PS4 WebKit) before attaching <video>.
-  var xhr = new XMLHttpRequest();
-  xhr.open('GET', '/video/stream?id=' + encodeURIComponent(id), true);
-  xhr.timeout = 45000;
-  xhr.onreadystatechange = function() {
-    if (xhr.readyState !== 4) return;
-    if (xhr.status >= 200 && xhr.status < 300) {
-      show('Starting video playback…');
-      startStream();
-    } else {
-      show('Could not resolve video stream (HTTP ' + xhr.status + '). Check server Video Logs.');
-    }
-  };
-  xhr.onerror = function() { show('Network error reaching Playarr server.'); };
-  xhr.ontimeout = function() { show('Timed out resolving video stream.'); };
-  xhr.send();
+  if (cached) {
+    tryPlay();
+  } else {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', '/video/stream?id=' + encodeURIComponent(id), true);
+    xhr.timeout = 180000;
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState !== 4) return;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        show('Starting 1080p playback…');
+        startStream();
+      } else {
+        show('Could not prepare 1080p video (HTTP ' + xhr.status + '). Check server Video Logs.');
+      }
+    };
+    xhr.onerror = function() { show('Network error reaching Playarr server.'); };
+    xhr.ontimeout = function() { show('Timed out preparing video stream.'); };
+    xhr.send();
+  }
   document.getElementById('b-back').onclick = function() { try { v.currentTime = Math.max(0, v.currentTime - 10); } catch(e){} };
   document.getElementById('b-fwd').onclick = function() { try { v.currentTime = v.currentTime + 10; } catch(e){} };
   document.getElementById('b-play').onclick = function() { if (v.paused) tryPlay(); else v.pause(); };
@@ -1391,7 +1641,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 })();
 </script>
 </body>
-</html>`, id)
+</html>`, initialSrc, initialMsg, id, cachedOnDisk)
 	_, _ = w.Write([]byte(html))
 }
 
@@ -1409,6 +1659,35 @@ func (a *App) videoPlay(w http.ResponseWriter, r *http.Request) {
 	if !validYouTubeID.MatchString(id) {
 		logErr(400, "invalid YouTube video ID")
 		return
+	}
+	// Fast path: serve pre-cached 1080p faststart MP4 directly from disk (0ms latency, instant Range seeking).
+	if p, ok := videoCacheReady(a.Config(), id); ok {
+		f, err := os.Open(p)
+		if err == nil {
+			defer f.Close()
+			if fi, err := f.Stat(); err == nil {
+				w.Header().Set("Content-Type", "video/mp4")
+				w.Header().Set("Accept-Ranges", "bytes")
+				a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: true, DurationMs: time.Since(started).Milliseconds()})
+				http.ServeContent(w, r, id+".mp4", fi.ModTime(), f)
+				return
+			}
+		}
+	}
+	// If ffmpeg is installed, cache the true 1080p MP4 once and serve it straight from disk.
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		if p, cached, err := a.ensureCachedVideo1080p(r.Context(), a.Config(), id, false); err == nil {
+			if f, err := os.Open(p); err == nil {
+				defer f.Close()
+				if fi, err := f.Stat(); err == nil {
+					w.Header().Set("Content-Type", "video/mp4")
+					w.Header().Set("Accept-Ranges", "bytes")
+					a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: cached, DurationMs: time.Since(started).Milliseconds()})
+					http.ServeContent(w, r, id+".mp4", fi.ModTime(), f)
+					return
+				}
+			}
+		}
 	}
 	streamURL, cached, err := a.resolveYouTubeStream(r.Context(), id)
 	if err != nil {
@@ -1467,6 +1746,19 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 	if !validYouTubeID.MatchString(id) {
 		logErr(400, "invalid YouTube video ID")
 		return
+	}
+	// Prefer pre-caching true 1080p MP4 locally when ffmpeg is available.
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		if _, cached, err := a.ensureCachedVideo1080p(r.Context(), a.Config(), id, false); err == nil {
+			localURL := "/video/play/" + id + ".mp4"
+			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: cached, DurationMs: time.Since(started).Milliseconds()})
+			if r.URL.Query().Get("redirect") == "1" {
+				http.Redirect(w, r, localURL, http.StatusFound)
+				return
+			}
+			jsonOut(w, 200, map[string]any{"id": id, "url": localURL, "format": "mp4", "quality": "1080p", "cached": cached, "cached_on_disk": true})
+			return
+		}
 	}
 	streamURL, cached, err := a.resolveYouTubeStream(r.Context(), id)
 	if err != nil {

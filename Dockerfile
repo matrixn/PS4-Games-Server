@@ -17,7 +17,7 @@ RUN apk add --no-cache ca-certificates curl && addgroup -g 10001 ps4 && adduser 
  && chmod 0755 /usr/local/bin/yt-dlp
 
 FROM alpine:3.23
-RUN apk add --no-cache python3 nodejs
+RUN apk add --no-cache python3 nodejs ffmpeg
 COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=runtime-files /etc/passwd /etc/group /etc/
 COPY --from=runtime-files --chown=10001:10001 /config /config
