@@ -1303,8 +1303,54 @@ func (a *App) resolveYouTubeStream(ctx context.Context, id string) (string, bool
 	return streamURL, false, nil
 }
 
+type videoCacheRecord struct {
+	ID       string `json:"id"`
+	File     string `json:"file"`
+	Quality  string `json:"quality"`
+	Size     int64  `json:"size"`
+	CachedAt string `json:"cached_at"`
+}
+
 func videoCacheDir(c config.Config) string {
+	if raw := strings.TrimSpace(os.Getenv("PS4_VIDEO_CACHE_DIR")); raw != "" {
+		return raw
+	}
 	return filepath.Join(c.DataDir, "videos")
+}
+
+func videoCacheIndexPath(c config.Config) string {
+	return filepath.Join(videoCacheDir(c), "index.json")
+}
+
+func readVideoCacheIndex(c config.Config) map[string]videoCacheRecord {
+	out := map[string]videoCacheRecord{}
+	b, err := os.ReadFile(videoCacheIndexPath(c))
+	if err != nil {
+		return out
+	}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func (a *App) recordVideoCacheEntry(c config.Config, id string, size int64, quality string) {
+	a.videoMu.Lock()
+	defer a.videoMu.Unlock()
+	idx := readVideoCacheIndex(c)
+	idx[id] = videoCacheRecord{
+		ID:       id,
+		File:     id + ".mp4",
+		Quality:  quality,
+		Size:     size,
+		CachedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	data, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := videoCacheIndexPath(c) + ".tmp"
+	if os.WriteFile(tmp, data, 0600) == nil {
+		_ = os.Rename(tmp, videoCacheIndexPath(c))
+	}
 }
 
 func videoCachePath(c config.Config, id string) string {
@@ -1432,6 +1478,7 @@ func (a *App) ensureCachedVideo1080p(ctx context.Context, c config.Config, id st
 		_ = os.Remove(tmp)
 		return "", false, err
 	}
+	a.recordVideoCacheEntry(c, id, fi.Size(), "1080p")
 	return dst, false, nil
 }
 
@@ -1502,7 +1549,12 @@ func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) 
 		}
 		checked++
 		if !force {
-			if _, ok := videoCacheReady(c, id); ok {
+			if p, ok := videoCacheReady(c, id); ok {
+				if _, exists := readVideoCacheIndex(c)[id]; !exists {
+					if fi, err := os.Stat(p); err == nil {
+						a.recordVideoCacheEntry(c, id, fi.Size(), "1080p")
+					}
+				}
 				continue
 			}
 		}
