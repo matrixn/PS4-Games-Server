@@ -873,14 +873,28 @@ async function admin(){
   const secPanel=el('div',undefined,'panel');secPanel.append(el('h2','Security'));getAdmin=securityFields(secPanel,c);content.append(secPanel);
   const uiPanel=el('div',undefined,'panel');uiPanel.append(el('h2','UI Settings'));saveUI=uiSettingsFields(uiPanel);content.append(uiPanel);
  }
- panel.append(button('Save settings',async()=>{
+ const saveBar=el('div',undefined,'settings-toolbar');
+ saveBar.append(el('span','Changes apply to this settings page.','settings-toolbar-info'));
+ saveBar.append(button('💾 '+t('settings.save','Save Changes'),async()=>{
   saveUI();
+  await loadLang();
   const next={...c,...getGeneral(),admin:getAdmin(),scan:getScan(),mappings:getMappings(),igdb:getIGDB()};
+  if(tab==='general'){
+   try{
+    const b=await api('settings','PUT',next);
+    notify(b.restart_required?'Saved. Restart the server to apply network or data-folder changes.':'Saved. Changes applied.');
+    if(b.login_required)location.href='/login';
+   }catch(e){
+    notify('UI settings saved locally. Server settings error: '+e.message,true);
+   }
+   return;
+  }
   const b=await api('settings','PUT',next);
   notify(b.restart_required?'Saved. Restart the server to apply network or data-folder changes.':'Saved. Changes applied.');
   if(b.login_required)location.href='/login';
  },'primary'));
  content.prepend(panel);
+ content.prepend(saveBar);
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
