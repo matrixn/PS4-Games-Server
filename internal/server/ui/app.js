@@ -231,7 +231,7 @@ async function library(){
  const statsBar=el('div',undefined,'stats-bar'),count=el('span'),pills=el('div',undefined,'stats-pills');
  statsBar.append(count,pills);
  const viewHost=el('div');
- content.append(tools,statsBar,viewHost);
+ content.append(tools,viewHost);
 
  async function toggleFav(g,onDone){
   try{const result=await api('favorites','PUT',{package_url:g.package_url,is_favorite:!g.is_favorite});g.is_favorite=result.is_favorite;cats[g.category].DATA[g.package_url].is_favorite=g.is_favorite;onDone()}
@@ -347,7 +347,7 @@ async function library(){
  }
  for(const i of [search,sort,category,type,statusFilter])i.addEventListener('input',draw);
  draw();
- let refreshing=false,wasRunning=false;async function refresh(){if(refreshing)return;refreshing=true;try{const j=await api('library/status','GET',undefined,true);scan.box.hidden=!j.running&&!j.warnings&&j.phase!=='failed'&&j.phase!=='cancelled';scan.update(j,j.packages);if(j.packages!==all.length||(wasRunning&&!j.running)){cats=await api('library','GET',undefined,true);unpack();draw()}wasRunning=j.running}catch(e){scan.box.hidden=false;scan.update({phase:'failed'},all.length);notify(e.message,true)}finally{refreshing=false}}
+ let refreshing=false,wasRunning=false;async function refresh(){if(refreshing)return;refreshing=true;try{const j=await api('library/status','GET',undefined,true);const dot=document.querySelector('#games-scan-dot');if(dot)dot.hidden=!j.running;if(j.packages!==all.length||(wasRunning&&!j.running)){cats=await api('library','GET',undefined,true);unpack();draw()}wasRunning=j.running}catch(e){notify(e.message,true)}finally{refreshing=false}}
  await refresh();setInterval(refresh,2000);
 }
 async function login(){heading.textContent='Sign in';if(new URLSearchParams(location.search).has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');const form=el('form',undefined,'panel narrow');const user=field(form,'Administrator username','','text'),pass=field(form,'Password','','password');user.autocomplete='username';pass.autocomplete='current-password';const submit=el('button','Sign in','primary');form.append(submit);form.onsubmit=async e=>{e.preventDefault();try{const b=await api('auth/login','POST',{username:user.value,password:pass.value});csrf=b.csrf;if(new URLSearchParams(location.search).has('first')){try{await api('scan','POST',{force:false})}catch(e){if(!e.message.includes('already running'))throw e}}location.href='/admin'}catch(err){notify(err.message,true)}};content.append(form)}
