@@ -1,5 +1,7 @@
 # Changelog
 
+- Cache IGDB cover art and panoramic artwork alongside screenshots, with 384-pixel thumbnails for console library views.
+
 ## 0.2.1
 
 - Apply explicit network listeners and URLs when restarting with an existing config.json. Preserve other saved settings and validate the final port combination.

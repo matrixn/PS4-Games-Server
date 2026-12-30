@@ -1,5 +1,7 @@
 # Progress
 
+- Cached IGDB cover and artwork images with local 384 px thumbnails. Go tests passed and the local amd64 Docker image was rebuilt. A live IGDB/NAS scan remains to be verified.
+
 Baseline: sibling FPKGi-node-server, commit 88a969cf991303c36be64438a6752955c46b578d. Its 15 Linux tests passed on 2026-10-19. The original repository is unchanged.
 
 - Foundation: independent repository, GPL-2.0-only, versioned JSON, presence-aware environment seeding, atomic writes and salted password hashing implemented.

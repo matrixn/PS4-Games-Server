@@ -2,10 +2,14 @@
 package metadata
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/url"
@@ -327,10 +331,13 @@ func (s *Service) enrich(ctx context.Context, c config.Config, entries []scanner
 		work := s.needsLookup(c, entry, exists, titles[id])
 		if validateImages && c.IGDB.Enabled {
 			data := metadataFor(entry, overrides[id])
-			for _, x := range arr(obj(data["media"])["screenshots"]) {
-				rel, dest, ok := screenshotPath(c, id, str(obj(x)["image_id"]))
-				if ok && !cache.Images.Valid(rel, dest) {
-					work = true
+			for _, item := range mediaItems(data) {
+				rel, dest, ok := screenshotPath(c, id, str(item["image_id"]))
+				if ok {
+					thumb := strings.TrimSuffix(rel, ".jpg") + "-384.jpg"
+					if !cache.Images.Valid(rel, dest) || !cache.Images.Valid(thumb, filepath.Join(c.CoversDir(), filepath.FromSlash(thumb))) {
+						work = true
+					}
 				}
 			}
 		}
@@ -420,13 +427,70 @@ func screenshotPath(c config.Config, id, imageID string) (string, string, bool) 
 	return rel, filepath.Join(c.CoversDir(), filepath.FromSlash(rel)), true
 }
 
+// mediaItems includes the existing screenshot cache and the artwork used by
+// console backdrops and library covers. Reuse the same bounded image fetch.
+func mediaItems(m Object) []Object {
+	media := obj(m["media"])
+	items := []Object{}
+	if cover := obj(media["cover"]); str(cover["image_id"]) != "" {
+		items = append(items, cover)
+	}
+	for _, key := range []string{"artworks", "screenshots"} {
+		for _, item := range arr(media[key]) {
+			if v := obj(item); str(v["image_id"]) != "" {
+				items = append(items, v)
+			}
+		}
+	}
+	return items
+}
+
+func thumbnail(data []byte) ([]byte, error) {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w > 384 || h > 384 {
+		if w >= h {
+			h = max(1, h*384/w)
+			w = 384
+		} else {
+			w = max(1, w*384/h)
+			h = 384
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		y0, y1 := y*b.Dy()/h, (y+1)*b.Dy()/h
+		for x := 0; x < w; x++ {
+			x0, x1 := x*b.Dx()/w, (x+1)*b.Dx()/w
+			var red, green, blue, alpha uint64
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
+					r, g, bl, a := src.At(b.Min.X+sx, b.Min.Y+sy).RGBA()
+					red += uint64(r)
+					green += uint64(g)
+					blue += uint64(bl)
+					alpha += uint64(a)
+				}
+			}
+			n := uint64((x1 - x0) * (y1 - y0))
+			dst.SetRGBA64(x, y, color.RGBA64{R: uint16(red / n), G: uint16(green / n), B: uint16(blue / n), A: uint16(alpha / n)})
+		}
+	}
+	var out bytes.Buffer
+	err = jpeg.Encode(&out, dst, &jpeg.Options{Quality: 85})
+	return out.Bytes(), err
+}
+
 func (s *Service) screenshots(ctx context.Context, c config.Config, id string, m Object, validate bool, images ps4.ImageCache) error {
 	if !config.SafeName.MatchString(id) {
 		return nil
 	}
 	var last error
-	for _, x := range arr(obj(m["media"])["screenshots"]) {
-		v := obj(x)
+	for _, v := range mediaItems(m) {
 		imageID := str(v["image_id"])
 		rel, dest, ok := screenshotPath(c, id, imageID)
 		if !ok {
@@ -465,6 +529,18 @@ func (s *Service) screenshots(ctx context.Context, c config.Config, id string, m
 			v["source_url"] = imageURL(imageID)
 			v["url"] = c.Downloads() + "/covers/" + rel
 			v["cached"] = true
+			thumbRel := strings.TrimSuffix(rel, ".jpg") + "-384.jpg"
+			thumbDest := filepath.Join(c.CoversDir(), filepath.FromSlash(thumbRel))
+			if validate && !images.Valid(thumbRel, thumbDest) {
+				if original, e := os.ReadFile(dest); e == nil {
+					if small, e := thumbnail(original); e == nil {
+						_ = storage.Write(thumbDest, small, 0600)
+					}
+				}
+			}
+			if info, e := os.Stat(thumbDest); e == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				v["thumbnail_url"] = c.Downloads() + "/covers/" + thumbRel
+			}
 		} else {
 			v["cached"] = false
 		}

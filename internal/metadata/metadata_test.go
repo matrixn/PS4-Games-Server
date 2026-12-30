@@ -23,6 +23,47 @@ import (
 	"time"
 )
 
+func TestArtworkCacheAndThumbnail(t *testing.T) {
+	var imageBytes bytes.Buffer
+	if err := jpeg.Encode(&imageBytes, image.NewRGBA(image.Rect(0, 0, 800, 400)), nil); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); _, _ = w.Write(imageBytes.Bytes()) }))
+	defer server.Close()
+	c := config.Defaults()
+	c.DataDir = t.TempDir()
+	c.PublicURL = "http://nas:8080"
+	c.IGDB.Enabled = true
+	service := New()
+	service.ImageBase = server.URL + "/"
+	cover := Object{"image_id": "cover"}
+	artwork := Object{"image_id": "art"}
+	m := Object{"media": Object{"cover": cover, "artworks": []any{artwork}}}
+	cache := ps4.ImageCache{}
+	if err := service.screenshots(context.Background(), c, "CUSA12345", m, true, cache); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []Object{cover, artwork} {
+		if !strings.HasPrefix(str(item["url"]), "http://nas:8080/covers/") || !strings.HasSuffix(str(item["thumbnail_url"]), "-384.jpg") {
+			t.Fatal(item)
+		}
+		file := filepath.Join(c.CoversDir(), "igdb", "screenshots", "CUSA12345", str(item["image_id"])+"-384.jpg")
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := image.DecodeConfig(f)
+		_ = f.Close()
+		if err != nil || cfg.Width != 384 || cfg.Height != 192 {
+			t.Fatal(cfg, err)
+		}
+	}
+	if err := service.screenshots(context.Background(), c, "CUSA12345", m, true, cache); err != nil || requests.Load() != 2 {
+		t.Fatal(err, requests.Load())
+	}
+}
+
 func TestCacheRenewalOfflineOverridesAndRepair(t *testing.T) {
 	var tokens, queries, images atomic.Int32
 	var offline atomic.Bool
