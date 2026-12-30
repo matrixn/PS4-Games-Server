@@ -108,6 +108,7 @@ func (a *App) Schedule() {
 }
 func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 	last := started
+	lastImageCache := started
 	if c := a.Config(); c.Configured && c.Scan.Startup {
 		a.Engine().Start(a.ctx, c, false)
 	}
@@ -126,8 +127,79 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 					last = now
 				}
 			}
+			if c.Configured && now.Sub(lastImageCache) >= time.Hour {
+				lastImageCache = now
+				go a.cacheArtworkTask(a.ctx, c, false)
+			}
 		}
 	}
+}
+func (a *App) cacheArtworkTask(ctx context.Context, c config.Config, force bool) (int, int) {
+	coversDir := c.CoversDir()
+	_ = os.MkdirAll(coversDir, 0700)
+	checked, updated := 0, 0
+	for _, cat := range a.Engine().Catalogs(c) {
+		for _, rec := range cat.Data {
+			select {
+			case <-ctx.Done():
+				return checked, updated
+			default:
+			}
+			if rec.CoverURL == nil || *rec.CoverURL == "" {
+				continue
+			}
+			u, err := url.Parse(*rec.CoverURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+				continue
+			}
+			if strings.HasPrefix(u.Path, "/covers/") {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(u.Path))
+			if ext != ".png" && ext != ".jpg" && ext != ".jpeg" {
+				ext = ".jpg"
+			}
+			key := ""
+			if rec.TitleID != nil && *rec.TitleID != "" {
+				key = *rec.TitleID
+			}
+			if key == "" {
+				continue
+			}
+			dst := filepath.Join(coversDir, filepath.Base(key)+ext)
+			checked++
+			if !force && ps4.ValidImageFile(dst) {
+				continue
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, *rec.CoverURL, nil)
+			if err != nil {
+				continue
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil || resp.StatusCode != 200 {
+				if resp != nil {
+					resp.Body.Close()
+				}
+				continue
+			}
+			data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+			resp.Body.Close()
+			if err != nil || len(data) == 0 {
+				continue
+			}
+			tmp := dst + ".tmp"
+			if os.WriteFile(tmp, data, 0600) == nil && ps4.ValidImageFile(tmp) {
+				if os.Rename(tmp, dst) == nil {
+					updated++
+				} else {
+					_ = os.Remove(tmp)
+				}
+			} else {
+				_ = os.Remove(tmp)
+			}
+		}
+	}
+	return checked, updated
 }
 func jsonOut(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -469,6 +541,33 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			a.Engine().Cancel()
 			jsonOut(w, 200, map[string]bool{"cancelled": true})
+			return
+		}
+	case "tasks":
+		if r.Method == "GET" {
+			c := a.Config()
+			interval := "Manual"
+			if c.Scan.IntervalMinutes > 0 {
+				interval = fmt.Sprintf("Every %d min", c.Scan.IntervalMinutes)
+			}
+			jsonOut(w, 200, []map[string]any{
+				{"id": "scan", "name": "Scan Library", "interval": interval, "endpoint": "scan", "force": false},
+				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true},
+				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false},
+				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true},
+			})
+			return
+		}
+	case "tasks/cache-images":
+		if r.Method == "POST" {
+			var b struct {
+				Force bool `json:"force"`
+			}
+			if !decode(w, r, &b) {
+				return
+			}
+			checked, updated := a.cacheArtworkTask(r.Context(), a.Config(), b.Force)
+			jsonOut(w, 200, map[string]any{"checked": checked, "updated": updated, "force": b.Force})
 			return
 		}
 	case "metadata/overrides":

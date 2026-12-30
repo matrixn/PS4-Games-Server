@@ -748,6 +748,28 @@ async function admin(){
   const statusPanel=el('div',undefined,'panel'),scan=scanProgress(),stats=el('div',undefined,'stats'),actions=el('div',undefined,'row');scan.box.className='';
   actions.append(button('Scan now',async()=>{await api('scan','POST',{force:false});await refresh()},'primary'),button('Read all packages again',async()=>{await api('scan','POST',{force:true});await refresh()}),button('Stop scan',async()=>{await api('scan/cancel','POST',{});notify('Stopping the scan. Packages already in the library stay available.');await refresh()}));
   statusPanel.append(scan.box,stats,actions);content.append(statusPanel);
+  if(tab==='tasks'){
+   const tp=el('div',undefined,'panel');
+   tp.append(el('h2','Scheduled Tasks'));
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>Name</th><th>Interval</th><th>Mode</th><th>Action</th></tr></thead>';
+   const tb=el('tbody');
+   try{
+    const tasks=await api('tasks','GET',undefined,true);
+    for(const tk of tasks){
+     const tr=el('tr');
+     tr.append(el('td',tk.name),el('td',tk.interval),el('td',tk.force?'Replace All':'Missing Only'));
+     const td=el('td');
+     td.append(button('▶ Run',async()=>{
+      const res=await api(tk.endpoint,'POST',{force:Boolean(tk.force)});
+      notify(tk.endpoint==='tasks/cache-images'?`Artwork cache complete: ${res.updated} updated / ${res.checked} checked.`:'Task started.');
+      await refresh();
+     },'primary'));
+     tr.append(td);tb.append(tr);
+    }
+   }catch{}
+   tbl.append(tb);tp.append(tbl);content.append(tp);
+  }
   if(tab==='status'){
    const about=el('div',undefined,'panel');
    about.append(el('h2','About Playarr'),el('p',`Data folder: ${c.data_dir} · Public URL: ${c.public_url||'Not set'} · Auto-scan: ${c.scan.interval_minutes?`Every ${c.scan.interval_minutes} min`:'Manual only'}`,'muted'));
