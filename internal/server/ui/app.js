@@ -185,6 +185,12 @@ async function library(){
  const scan=scanProgress();scan.box.hidden=true;content.append(scan.box);
 
  const feeds=feedList(cats);
+ if(initialView==='feeds'){
+  const info=el('div',undefined,'panel');
+  info.append(el('h2','PS4 Client Feed Endpoints'),el('p','Add these JSON feed URLs in PS4 Games Installer on your console. Each category exposes its own feed.', 'muted'));
+  content.append(info,feeds);
+  return;
+ }
  const tools=el('div',undefined,'sonarr-toolbar');
  const searchWrap=el('div',undefined,'search-box');
  searchWrap.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
@@ -225,7 +231,7 @@ async function library(){
  const statsBar=el('div',undefined,'stats-bar'),count=el('span'),pills=el('div',undefined,'stats-pills');
  statsBar.append(count,pills);
  const viewHost=el('div');
- content.append(feeds,tools,statsBar,viewHost);
+ content.append(tools,statsBar,viewHost);
 
  async function toggleFav(g,onDone){
   try{const result=await api('favorites','PUT',{package_url:g.package_url,is_favorite:!g.is_favorite});g.is_favorite=result.is_favorite;cats[g.category].DATA[g.package_url].is_favorite=g.is_favorite;onDone()}
@@ -417,44 +423,124 @@ async function setup(){
  if(step===4){if(validate)c.igdb=save.igdb();else{const fields=panel.querySelectorAll('input');c.igdb={...c.igdb,enabled:fields[0].checked,client_id:fields[1].value,client_secret:fields[2].value||c.igdb.client_secret||''}}}
  }draw();
 }
+function uiSettingsFields(parent){
+ const cur={
+  theme:localStorage.getItem('ps4_ui_theme')||'ps4-blue',
+  view:localStorage.getItem('ps4_view_mode')||'posters',
+  density:localStorage.getItem('ps4_ui_density')||'normal',
+  dates:localStorage.getItem('ps4_ui_dates')||'relative'
+ };
+ const grid=el('div',undefined,'form-grid');
+ const sel=(lbl,opts,val)=>{const l=el('label',lbl),s=el('select');for(const [v,t]of opts){const o=el('option',t);o.value=v;s.append(o)}s.value=val;l.append(s);grid.append(l);return s};
+ const theme=sel('Theme',[['ps4-blue','PS4 Blue (Default)'],['oled','Midnight OLED']],cur.theme);
+ const view=sel('Default Library View',[['posters','Posters'],['table','Table'],['overview','Overview']],cur.view);
+ const density=sel('Poster Grid Density',[['compact','Compact'],['normal','Normal'],['large','Large']],cur.density);
+ const dates=sel('Date Format',[['relative','Relative (e.g. 2 days ago)'],['iso','YYYY-MM-DD'],['eu','DD/MM/YYYY']],cur.dates);
+ parent.append(grid);
+ return()=>{
+  localStorage.setItem('ps4_ui_theme',theme.value);
+  localStorage.setItem('ps4_view_mode',view.value);
+  localStorage.setItem('ps4_ui_density',density.value);
+  localStorage.setItem('ps4_ui_dates',dates.value);
+ };
+}
+function securityFields(parent,c){
+ const u=field(parent,'Username',c.admin.username||'admin');u.autocomplete='username';
+ const grid=el('div',undefined,'form-grid');
+ const p=field(grid,'New Password','','password','Leave blank to keep your current password.');p.autocomplete='new-password';
+ const p2=field(grid,'Password Confirmation','','password','Re-enter new password to confirm.');p2.autocomplete='new-password';
+ parent.append(grid);
+ return()=>{
+  if(!u.value.trim())invalid(u,'Enter an administrator username.');
+  if(p.value&&p.value!==p2.value)invalid(p2,'Passwords do not match.');
+  return {username:u.value.trim(),password:p.value};
+ };
+}
 async function admin(){
- const tab=new URLSearchParams(location.search).get('tab')||'settings';
- setActiveNav(tab==='logs'?'logs':'settings');
- let refreshing=false;heading.textContent=tab==='logs'?'System Logs':'Settings';const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);document.querySelector('#logout').hidden=false;
+ const tab=new URLSearchParams(location.search).get('tab')||'status';
+ setActiveNav(tab);
+ const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',logs:'System Logs'};
+ heading.textContent=titles[tab]||'Settings';
+ let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);document.querySelector('#logout').hidden=false;
+
  if(tab==='logs'){
   const logPanel=el('div',undefined,'panel'),bar=el('div',undefined,'logs-toolbar'),info=el('span',undefined,'muted'),btns=el('div',undefined,'row');
+  const filter=el('select');filter.style.width='auto';
+  for(const lvl of [['','All Levels'],['error','Errors'],['warn','Warnings'],['info','Info']]) {const o=el('option',lvl[1]);o.value=lvl[0];filter.append(o)}
   const logs=el('pre',undefined,'server-log');logs.setAttribute('role','log');logs.setAttribute('aria-label','Server log');logs.setAttribute('aria-live','off');logs.tabIndex=0;
-  let lastPrune=Number(localStorage.getItem('ps4_log_prune_at')||0);
+  let lastPrune=Number(localStorage.getItem('ps4_log_prune_at')||0),rawLines=[];
   const weekMs=7*24*3600*1000;
   if(!lastPrune||Date.now()-lastPrune>weekMs){lastPrune=Date.now();localStorage.setItem('ps4_log_prune_at',String(lastPrune))}
   info.textContent=`Weekly prune active · Last pruned: ${new Date(lastPrune).toLocaleDateString()}`;
+  function renderLogs(){
+   const f=filter.value;
+   const shown=f?rawLines.filter(l=>l.toLowerCase().includes(f)):rawLines;
+   const text=shown.join('\n')||'No matching log entries.';
+   if(logs.textContent!==text){logs.textContent=text;logs.scrollTop=logs.scrollHeight}
+  }
+  filter.addEventListener('change',renderLogs);
   btns.append(
+   filter,
    button('Download Logs',()=>{
-    const blob=new Blob([logs.textContent||''],{type:'text/plain;charset=utf-8'});
+    const blob=new Blob([rawLines.join('\n')],{type:'text/plain;charset=utf-8'});
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='playarr-server.log';a.click();URL.revokeObjectURL(a.href);
    },'primary'),
    button('Prune Now',()=>{
     localStorage.setItem('ps4_log_prune_at',String(Date.now()));
-    logs.textContent='Logs pruned for this week. New entries will appear here.';
+    rawLines=[];renderLogs();
     info.textContent=`Weekly prune active · Last pruned: ${new Date().toLocaleDateString()}`;
-    notify('Logs pruned.');
+    notify('Logs pruned for this week.');
    })
   );
   bar.append(info,btns);logPanel.append(bar,logs);content.append(logPanel);
-  async function refreshLogs(){if(refreshing)return;refreshing=true;try{const lines=await api('logs','GET',undefined,true),text=lines.join('\n')||'No server messages yet.';if(logs.textContent!==text){logs.textContent=text;logs.scrollTop=logs.scrollHeight}}catch(e){notify(e.message,true)}finally{refreshing=false}}
+  async function refreshLogs(){if(refreshing)return;refreshing=true;try{rawLines=await api('logs','GET',undefined,true);renderLogs()}catch(e){notify(e.message,true)}finally{refreshing=false}}
   await refreshLogs();setInterval(refreshLogs,2000);return;
  }
+
  const c=await api('settings');feedURLs=await api('feeds');
- const statusPanel=el('div',undefined,'panel'),scan=scanProgress(),stats=el('div',undefined,'stats'),actions=el('div',undefined,'row');scan.box.className='';
- actions.append(button('Scan now',async()=>{await api('scan','POST',{force:false});await refresh()},'primary'),button('Read all packages again',async()=>{await api('scan','POST',{force:true});await refresh()}),button('Stop scan',async()=>{await api('scan/cancel','POST',{});notify('Stopping the scan. Packages already in the library stay available.');await refresh()}));statusPanel.append(scan.box,stats,actions);content.append(statusPanel);
- const logPanel=el('div',undefined,'panel'),logs=el('pre',undefined,'server-log');logs.setAttribute('role','log');logs.setAttribute('aria-label','Server log');logs.setAttribute('aria-live','off');logs.tabIndex=0;logPanel.append(el('h2','Server log'),logs);content.append(logPanel);
- const settings=el('div',undefined,'panel'),columns=el('div',undefined,'admin-grid'),general=el('div'),folders=el('div');general.append(el('h2','Server settings'));const getGeneral=generalFields(general,c);const account=el('details');account.append(el('summary','Administrator account'));const getAdmin=credentials(account,c);general.append(account);
- const scanning=el('details');scanning.append(el('summary','Automatic scanning'));const getScan=scanFields(scanning,c);general.append(scanning);folders.append(el('h2','Package folders'));const getMappings=mappingEditor(folders,c);
- const igdb=el('details');igdb.append(el('summary','Optional game details'));const getIGDB=igdbFields(igdb,c);general.append(igdb);columns.append(general,folders);settings.append(columns,button('Save settings',async()=>{const next={...c,...getGeneral(),admin:getAdmin(),scan:getScan(),mappings:getMappings(),igdb:getIGDB()};const b=await api('settings','PUT',next);notify(b.restart_required?'Saved. Restart the server to apply network or data-folder changes.':'Saved. Folder and scan changes apply to the next scan.');if(b.login_required)location.href='/login'},'primary'));content.append(settings);
- const overrides=el('details',undefined,'panel');overrides.append(el('summary','Advanced: metadata overrides'),el('p','A JSON object keyed by Title ID. Example: {"CUSA12345":{"summary":"My description"}}. Run a scan after saving.','muted'));const text=area(overrides,'Overrides JSON',JSON.stringify(await api('metadata/overrides'),null,2));overrides.append(button('Save overrides',async()=>{let parsed;try{parsed=JSON.parse(text.value)}catch{throw Error('Overrides must be valid JSON. Check commas, quotes and braces.')}const b=await api('metadata/overrides','PUT',parsed);notify(b.status)}));content.append(overrides);
- content.append(feedList(await api('library')));
- async function refresh(){if(refreshing)return;refreshing=true;try{const b=await api('status','GET',undefined,true);scan.update(b.scan,b.packages);stats.replaceChildren();for(const [n,label]of [[b.packages,'available packages'],[b.scan.inspected,'read this scan'],[b.scan.reused,'reused from cache'],[b.scan.errors.length,'warnings']]){const stat=el('div',undefined,'stat');stat.append(el('strong',n||0),el('span',label));stats.append(stat)}const lines=await api('logs','GET',undefined,true),text=lines.join('\n')||'No server messages yet.';if(logs.textContent!==text){logs.textContent=text;logs.scrollTop=logs.scrollHeight}if(b.restart_required)notify('Settings saved. Restart the server to apply network or data-folder changes.')}catch(e){notify(e.message,true)}finally{refreshing=false}}
- await refresh();setInterval(refresh,2000);
+ if(tab==='status'||tab==='tasks'){
+  const statusPanel=el('div',undefined,'panel'),scan=scanProgress(),stats=el('div',undefined,'stats'),actions=el('div',undefined,'row');scan.box.className='';
+  actions.append(button('Scan now',async()=>{await api('scan','POST',{force:false});await refresh()},'primary'),button('Read all packages again',async()=>{await api('scan','POST',{force:true});await refresh()}),button('Stop scan',async()=>{await api('scan/cancel','POST',{});notify('Stopping the scan. Packages already in the library stay available.');await refresh()}));
+  statusPanel.append(scan.box,stats,actions);content.append(statusPanel);
+  if(tab==='status'){
+   const about=el('div',undefined,'panel');
+   about.append(el('h2','About Playarr'),el('p',`Data folder: ${c.data_dir} · Public URL: ${c.public_url||'Not set'} · Auto-scan: ${c.scan.interval_minutes?`Every ${c.scan.interval_minutes} min`:'Manual only'}`,'muted'));
+   content.append(about);
+  }
+  async function refresh(){if(refreshing)return;refreshing=true;try{const b=await api('status','GET',undefined,true);scan.update(b.scan,b.packages);stats.replaceChildren();for(const [n,label]of [[b.packages,'available packages'],[b.scan.inspected,'read this scan'],[b.scan.reused,'reused from cache'],[b.scan.errors.length,'warnings']]){const stat=el('div',undefined,'stat');stat.append(el('strong',n||0),el('span',label));stats.append(stat)}if(b.restart_required)notify('Settings saved. Restart the server to apply network or data-folder changes.')}catch(e){notify(e.message,true)}finally{refreshing=false}}
+  await refresh();setInterval(refresh,2000);return;
+ }
+
+ const panel=el('div',undefined,'panel');
+ let getGeneral=()=>({}),getAdmin=()=>c.admin,getScan=()=>c.scan,getMappings=()=>c.mappings,getIGDB=()=>c.igdb,saveUI=()=>{};
+ if(tab==='folders'){
+  panel.append(el('h2','Package Folders'));
+  getMappings=mappingEditor(panel,c);
+ }else if(tab==='scanning'){
+  panel.append(el('h2','Automatic Scanning'));
+  getScan=scanFields(panel,c);
+ }else if(tab==='metadata'){
+  panel.append(el('h2','IGDB Metadata'));
+  getIGDB=igdbFields(panel,c);
+  const overrides=el('details',undefined,'panel');overrides.open=true;
+  overrides.append(el('summary','Metadata Overrides (by Title ID)'),el('p','A JSON object keyed by Title ID. Example: {"CUSA12345":{"summary":"My description"}}. Run a scan after saving.','muted'));
+  const text=area(overrides,'Overrides JSON',JSON.stringify(await api('metadata/overrides'),null,2));
+  overrides.append(button('Save overrides',async()=>{let parsed;try{parsed=JSON.parse(text.value)}catch{throw Error('Overrides must be valid JSON. Check commas, quotes and braces.')}const b=await api('metadata/overrides','PUT',parsed);notify(b.status)}));
+  content.append(overrides);
+ }else{
+  panel.append(el('h2','Host & Network'));
+  getGeneral=generalFields(panel,c);
+  const secPanel=el('div',undefined,'panel');secPanel.append(el('h2','Security'));getAdmin=securityFields(secPanel,c);content.append(secPanel);
+  const uiPanel=el('div',undefined,'panel');uiPanel.append(el('h2','UI Settings'));saveUI=uiSettingsFields(uiPanel);content.append(uiPanel);
+ }
+ panel.append(button('Save settings',async()=>{
+  saveUI();
+  const next={...c,...getGeneral(),admin:getAdmin(),scan:getScan(),mappings:getMappings(),igdb:getIGDB()};
+  const b=await api('settings','PUT',next);
+  notify(b.restart_required?'Saved. Restart the server to apply network or data-folder changes.':'Saved. Changes applied.');
+  if(b.login_required)location.href='/login';
+ },'primary'));
+ content.prepend(panel);
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
