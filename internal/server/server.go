@@ -862,9 +862,13 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
-	out, err := cmd.Output()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		fail(w, 502, "failed to resolve video stream")
+		msg := strings.TrimSpace(string(out))
+		if len(msg) > 240 {
+			msg = msg[:240]
+		}
+		fail(w, 502, "failed to resolve video stream: "+msg)
 		return
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
