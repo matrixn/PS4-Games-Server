@@ -329,6 +329,14 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.videoStream(w, r)
 			return
 		}
+		if strings.HasPrefix(p, "/video/play/") {
+			if r.Method != "GET" && r.Method != "HEAD" {
+				fail(w, 405, "GET or HEAD required")
+				return
+			}
+			a.videoPlay(w, r)
+			return
+		}
 		if strings.HasPrefix(p, "/pkg/") || strings.HasPrefix(p, "/covers/") || p == "/background" {
 			if r.Method != "GET" && r.Method != "HEAD" {
 				fail(w, 405, "GET or HEAD required")
@@ -1218,6 +1226,102 @@ func (a *App) addVideoLog(entry videoLogEntry) {
 	a.mu.Unlock()
 }
 
+func (a *App) resolveYouTubeStream(ctx context.Context, id string) (string, bool, error) {
+	a.mu.Lock()
+	if cached, ok := a.streamCache[id]; ok && time.Now().Before(cached.Expires) {
+		a.mu.Unlock()
+		return cached.URL, true, nil
+	}
+	a.mu.Unlock()
+	bin, err := exec.LookPath("yt-dlp")
+	if err != nil {
+		return "", false, fmt.Errorf("yt-dlp is not available on this server")
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, bin, "--js-runtimes", "node", "--no-warnings", "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if len(msg) > 240 {
+			msg = msg[:240]
+		}
+		return "", false, fmt.Errorf("failed to resolve video stream: %s", msg)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) == 0 || lines[0] == "" {
+		return "", false, fmt.Errorf("no stream URL returned")
+	}
+	streamURL := strings.TrimSpace(lines[0])
+	if !strings.HasPrefix(streamURL, "https://") && !strings.HasPrefix(streamURL, "http://") {
+		return "", false, fmt.Errorf("unexpected stream URL")
+	}
+	a.mu.Lock()
+	if a.streamCache == nil {
+		a.streamCache = map[string]cachedStream{}
+	}
+	if len(a.streamCache) > 256 {
+		for k, v := range a.streamCache {
+			if time.Now().After(v.Expires) {
+				delete(a.streamCache, k)
+			}
+		}
+	}
+	a.streamCache[id] = cachedStream{URL: streamURL, Expires: time.Now().Add(45 * time.Minute)}
+	a.mu.Unlock()
+	return streamURL, false, nil
+}
+
+func (a *App) videoPlay(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/video/play/"), ".mp4")
+	logErr := func(status int, msg string) {
+		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: status, DurationMs: time.Since(started).Milliseconds(), Error: msg, Stack: string(debug.Stack())})
+		fail(w, status, msg)
+	}
+	if !validYouTubeID.MatchString(id) {
+		logErr(400, "invalid YouTube video ID")
+		return
+	}
+	streamURL, cached, err := a.resolveYouTubeStream(r.Context(), id)
+	if err != nil {
+		logErr(502, err.Error())
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, streamURL, nil)
+	if err != nil {
+		logErr(502, "invalid upstream request")
+		return
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	client := &http.Client{Timeout: 0}
+	resp, err := client.Do(req)
+	if err != nil {
+		logErr(502, "upstream stream failed: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Accept-Ranges", "bytes")
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		w.Header().Set("Content-Length", cl)
+	}
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		w.Header().Set("Content-Range", cr)
+	}
+	w.WriteHeader(resp.StatusCode)
+	a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: resp.StatusCode, Cached: cached, DurationMs: time.Since(started).Milliseconds()})
+	if r.Method != "HEAD" {
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
 func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -1241,64 +1345,17 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 		logErr(400, "invalid YouTube video ID")
 		return
 	}
-	a.mu.Lock()
-	if cached, ok := a.streamCache[id]; ok && time.Now().Before(cached.Expires) {
-		a.mu.Unlock()
-		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: true, DurationMs: time.Since(started).Milliseconds()})
-		if r.URL.Query().Get("redirect") == "1" {
-			http.Redirect(w, r, cached.URL, http.StatusFound)
-			return
-		}
-		jsonOut(w, 200, map[string]any{"id": id, "url": cached.URL, "format": "mp4", "cached": true})
-		return
-	}
-	a.mu.Unlock()
-	bin, err := exec.LookPath("yt-dlp")
+	streamURL, cached, err := a.resolveYouTubeStream(r.Context(), id)
 	if err != nil {
-		logErr(503, "yt-dlp is not available on this server")
+		logErr(502, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--js-runtimes", "node", "--no-warnings", "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 240 {
-			msg = msg[:240]
-		}
-		logErr(502, "failed to resolve video stream: "+msg)
-		return
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 || lines[0] == "" {
-		logErr(502, "no stream URL returned")
-		return
-	}
-	streamURL := strings.TrimSpace(lines[0])
-	if !strings.HasPrefix(streamURL, "https://") && !strings.HasPrefix(streamURL, "http://") {
-		logErr(502, "unexpected stream URL")
-		return
-	}
-	a.mu.Lock()
-	if a.streamCache == nil {
-		a.streamCache = map[string]cachedStream{}
-	}
-	if len(a.streamCache) > 256 {
-		for k, v := range a.streamCache {
-			if time.Now().After(v.Expires) {
-				delete(a.streamCache, k)
-			}
-		}
-	}
-	a.streamCache[id] = cachedStream{URL: streamURL, Expires: time.Now().Add(45 * time.Minute)}
-	a.mu.Unlock()
-	a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: false, DurationMs: time.Since(started).Milliseconds()})
+	a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 200, Cached: cached, DurationMs: time.Since(started).Milliseconds()})
 	if r.URL.Query().Get("redirect") == "1" {
 		http.Redirect(w, r, streamURL, http.StatusFound)
 		return
 	}
-	jsonOut(w, 200, map[string]string{"id": id, "url": streamURL, "format": "mp4"})
+	jsonOut(w, 200, map[string]any{"id": id, "url": streamURL, "format": "mp4", "cached": cached})
 }
 
 func (a *App) download(w http.ResponseWriter, r *http.Request) {
