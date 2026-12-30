@@ -106,7 +106,39 @@ function appendVideos(panel,videos){
  }
  if(seen.size){section.prepend(el('h3','Videos'));panel.append(section)}
 }
-function showDetails(game){const panel=document.querySelector('#detail-content');panel.replaceChildren(el('h2',game.name),el('p',`${game.title_id||'Homebrew'} · ${game.package_type} · ${game.version} · ${game.min_fw||'Unknown'} firmware`));const metadata=game.igdb||{};if(metadata.summary)panel.append(el('p',metadata.summary));if(metadata.storyline)panel.append(el('p',metadata.storyline));for(const key of ['genres','themes','developers','publishers','game_modes'])if(metadata[key]?.length)panel.append(el('p',`${key.replaceAll('_',' ')}: ${metadata[key].join(', ')}`));const shots=el('div',undefined,'shots');for(const shot of metadata.media?.screenshots||[]){const src=safeURL(shot.url);if(src){const img=el('img');img.src=src;img.loading='lazy';img.alt='Game screenshot';if(Number.isSafeInteger(shot.width)&&Number.isSafeInteger(shot.height)&&shot.width>0&&shot.height>0&&shot.width<=16384&&shot.height<=16384){img.width=shot.width;img.height=shot.height}shots.append(img)}}panel.append(shots);appendVideos(panel,metadata.videos);if(metadata.relationships){panel.append(el('h3','Related games'));for(const [key,items] of Object.entries(metadata.relationships)){if(Array.isArray(items)&&items.length)panel.append(el('p',`${key.replaceAll('_',' ')}: ${items.map(i=>i.name).join(', ')}`))}}const technical=el('details');technical.append(el('summary','All metadata'),el('pre',JSON.stringify(game,null,2)));panel.append(technical,button('Copy package URL',()=>copy(game.package_url)));document.querySelector('#details').showModal()}
+function showDetails(game){
+ const panel=document.querySelector('#detail-content');
+ const metadata=game.igdb||{};
+ const hero=el('div',undefined,'hero-header');
+ const cover=el('img',undefined,'hero-cover');
+ cover.src=safeURL(game.cover_url)||'/fallback.svg';cover.alt=game.name;cover.onerror=()=>{cover.onerror=null;cover.src='/fallback.svg'};
+ const info=el('div',undefined,'hero-info');
+ info.append(el('h2',game.name));
+ const pills=el('div',undefined,'tag-pills');
+ const addPill=(txt,accent=false)=>{if(!txt)return;const p=el('span',txt,accent?'tag-pill accent':'tag-pill');pills.append(p)};
+ addPill(game.title_id||'Homebrew',true);
+ addPill((game.package_type||'unknown').toUpperCase(),true);
+ if(game.version)addPill(`v${game.version}`);
+ if(game.size)addPill(formatSize(game.size));
+ if(game.min_fw)addPill(`Min FW ${game.min_fw}`);
+ if(game.category)addPill(game.category);
+ for(const g of (metadata.genres||[]).slice(0,3))addPill(g);
+ info.append(pills,button('Copy package URL',()=>copy(game.package_url),'primary'));
+ hero.append(cover,info);
+
+ const body=el('div',undefined,'hero-body');
+ if(metadata.summary)body.append(el('h3','Overview'),el('p',metadata.summary));
+ if(metadata.storyline)body.append(el('p',metadata.storyline));
+ for(const key of ['developers','publishers','themes','game_modes'])if(metadata[key]?.length)body.append(el('p',`${key.replaceAll('_',' ')}: ${metadata[key].join(', ')}`));
+ const shots=el('div',undefined,'shots');
+ for(const shot of metadata.media?.screenshots||[]){const src=safeURL(shot.url);if(src){const img=el('img');img.src=src;img.loading='lazy';img.alt='Game screenshot';if(Number.isSafeInteger(shot.width)&&Number.isSafeInteger(shot.height)&&shot.width>0&&shot.height>0&&shot.width<=16384&&shot.height<=16384){img.width=shot.width;img.height=shot.height}shots.append(img)}}
+ body.append(shots);appendVideos(body,metadata.videos);
+ if(metadata.relationships){body.append(el('h3','Related games'));for(const [key,items] of Object.entries(metadata.relationships)){if(Array.isArray(items)&&items.length)body.append(el('p',`${key.replaceAll('_',' ')}: ${items.map(i=>i.name).join(', ')}`))}}
+ const technical=el('details');technical.append(el('summary','All metadata'),el('pre',JSON.stringify(game,null,2)));
+ body.append(technical);
+ panel.replaceChildren(hero,body);
+ document.querySelector('#details').showModal();
+}
 document.querySelector('#close-details').onclick=()=>document.querySelector('#details').close();
 document.querySelector('#details').addEventListener('close',()=>document.querySelector('#detail-content').replaceChildren());
 function formatSize(bytes){
@@ -121,7 +153,11 @@ function setActiveNav(name){
  for(const a of document.querySelectorAll('.sidebar-nav a'))a.classList.toggle('active',a.dataset.nav===name);
 }
 async function library(){
- setActiveNav('library');
+ const params=new URLSearchParams(location.search);
+ const initialType=params.get('type')||'';
+ const initialView=params.get('view')||'';
+ setActiveNav(initialView==='feeds'?'feeds':initialType==='update'?'updates':initialType==='dlc'?'dlc':'games');
+ heading.textContent=initialView==='feeds'?'Game Feeds':initialType==='update'?'Updates':initialType==='dlc'?'DLC':'Games';
  document.body.classList.add('library');let cats=await api('library');feedURLs=await api('feeds');const all=[];let signedIn=false;
  async function checkSession(){try{const response=await fetch('/api/v1/auth/session');if(!response.ok){signedIn=false;return}const session=await response.json();signedIn=!session.setup;if(signedIn)csrf=session.csrf}catch{signedIn=false}finally{document.querySelector('#logout').hidden=!signedIn}}
  await checkSession();
@@ -143,6 +179,12 @@ async function library(){
  for(const [select,values,label]of [[category,Object.keys(cats).sort(),'All categories'],[type,['game','update','dlc','unknown'],'All types'],[statusFilter,['favorites','excluded','visible'],'All statuses']]){
   select.setAttribute('aria-label',label);const o=el('option',label);o.value='';select.append(o);
   for(const v of values){const option=el('option',v);option.value=v;select.append(option)}
+ }
+ if(initialType)type.value=initialType;
+ const globalSearch=document.querySelector('#global-search');
+ if(globalSearch){
+  globalSearch.addEventListener('input',()=>{search.value=globalSearch.value;draw()});
+  search.addEventListener('input',()=>{globalSearch.value=search.value});
  }
 
  let viewMode=localStorage.getItem('ps4_view_mode')||'posters';
@@ -260,10 +302,10 @@ async function library(){
    const card=button('',()=>showDetails(g),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
    img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
    poster.append(img);
-   const text=el('div',undefined,'card-body'),metaTop=el('div',undefined,'card-meta-top');
-   metaTop.append(el('span',g.package_type,'badge type-'+(g.package_type||'unknown')),el('small',formatSize(g.size),'card-sub'));
-   text.append(metaTop,el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · v${g.version||'—'}`,'card-sub'));
-   card.append(poster,text);
+   const strip=el('div',`${(g.package_type||'pkg').toUpperCase()} · ${formatSize(g.size)}`,`card-status-strip type-${g.package_type||'unknown'}`);
+   const text=el('div',undefined,'card-body');
+   text.append(el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · v${g.version||'—'}`,'card-sub'));
+   card.append(poster,strip,text);
    const item=el('article',undefined,'library-item');item.append(card);
    if(signedIn){
     const favorite=button('',async()=>toggleFav(g,paintFavorite),'favorite-toggle');
@@ -356,8 +398,33 @@ async function setup(){
  }draw();
 }
 async function admin(){
- setActiveNav('admin');
- let refreshing=false;heading.textContent='Administration';const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);document.querySelector('#logout').hidden=false;const c=await api('settings');feedURLs=await api('feeds');
+ const tab=new URLSearchParams(location.search).get('tab')||'settings';
+ setActiveNav(tab==='logs'?'logs':'settings');
+ let refreshing=false;heading.textContent=tab==='logs'?'System Logs':'Settings';const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);document.querySelector('#logout').hidden=false;
+ if(tab==='logs'){
+  const logPanel=el('div',undefined,'panel'),bar=el('div',undefined,'logs-toolbar'),info=el('span',undefined,'muted'),btns=el('div',undefined,'row');
+  const logs=el('pre',undefined,'server-log');logs.setAttribute('role','log');logs.setAttribute('aria-label','Server log');logs.setAttribute('aria-live','off');logs.tabIndex=0;
+  let lastPrune=Number(localStorage.getItem('ps4_log_prune_at')||0);
+  const weekMs=7*24*3600*1000;
+  if(!lastPrune||Date.now()-lastPrune>weekMs){lastPrune=Date.now();localStorage.setItem('ps4_log_prune_at',String(lastPrune))}
+  info.textContent=`Weekly prune active · Last pruned: ${new Date(lastPrune).toLocaleDateString()}`;
+  btns.append(
+   button('Download Logs',()=>{
+    const blob=new Blob([logs.textContent||''],{type:'text/plain;charset=utf-8'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='playarr-server.log';a.click();URL.revokeObjectURL(a.href);
+   },'primary'),
+   button('Prune Now',()=>{
+    localStorage.setItem('ps4_log_prune_at',String(Date.now()));
+    logs.textContent='Logs pruned for this week. New entries will appear here.';
+    info.textContent=`Weekly prune active · Last pruned: ${new Date().toLocaleDateString()}`;
+    notify('Logs pruned.');
+   })
+  );
+  bar.append(info,btns);logPanel.append(bar,logs);content.append(logPanel);
+  async function refreshLogs(){if(refreshing)return;refreshing=true;try{const lines=await api('logs','GET',undefined,true),text=lines.join('\n')||'No server messages yet.';if(logs.textContent!==text){logs.textContent=text;logs.scrollTop=logs.scrollHeight}}catch(e){notify(e.message,true)}finally{refreshing=false}}
+  await refreshLogs();setInterval(refreshLogs,2000);return;
+ }
+ const c=await api('settings');feedURLs=await api('feeds');
  const statusPanel=el('div',undefined,'panel'),scan=scanProgress(),stats=el('div',undefined,'stats'),actions=el('div',undefined,'row');scan.box.className='';
  actions.append(button('Scan now',async()=>{await api('scan','POST',{force:false});await refresh()},'primary'),button('Read all packages again',async()=>{await api('scan','POST',{force:true});await refresh()}),button('Stop scan',async()=>{await api('scan/cancel','POST',{});notify('Stopping the scan. Packages already in the library stay available.');await refresh()}));statusPanel.append(scan.box,stats,actions);content.append(statusPanel);
  const logPanel=el('div',undefined,'panel'),logs=el('pre',undefined,'server-log');logs.setAttribute('role','log');logs.setAttribute('aria-label','Server log');logs.setAttribute('aria-live','off');logs.tabIndex=0;logPanel.append(el('h2','Server log'),logs);content.append(logPanel);
