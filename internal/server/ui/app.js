@@ -106,7 +106,7 @@ function appendVideos(panel,videos){
  }
  if(seen.size){section.prepend(el('h3','Videos'));panel.append(section)}
 }
-function showDetails(game){
+function showDetails(game,allPackages=[]){
  const panel=document.querySelector('#detail-content');
  const metadata=game.igdb||{};
  const hero=el('div',undefined,'hero-header');
@@ -130,6 +130,26 @@ function showDetails(game){
  if(metadata.summary)body.append(el('h3','Overview'),el('p',metadata.summary));
  if(metadata.storyline)body.append(el('p',metadata.storyline));
  for(const key of ['developers','publishers','themes','game_modes'])if(metadata[key]?.length)body.append(el('p',`${key.replaceAll('_',' ')}: ${metadata[key].join(', ')}`));
+
+ if(game.title_id&&allPackages.length){
+  const related=allPackages.filter(p=>p.title_id===game.title_id&&p.package_url!==game.package_url);
+  for(const [pkgType,title] of [['update','Updates'],['dlc','DLC']]){
+   const items=related.filter(p=>p.package_type===pkgType);
+   if(!items.length)continue;
+   const sec=el('div',undefined,'panel');
+   sec.append(el('h3',`${title} (${items.length})`));
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>Name</th><th>Version</th><th>Size</th><th>Action</th></tr></thead>';
+   const tb=el('tbody');
+   for(const item of items){
+    const tr=el('tr');
+    tr.append(el('td',item.name),el('td',item.version||'—'),el('td',formatSize(item.size)));
+    const tdAct=el('td');tdAct.append(button('Copy URL',()=>copy(item.package_url),'icon-btn'));
+    tr.append(tdAct);tb.append(tr);
+   }
+   tbl.append(tb);sec.append(tbl);body.append(sec);
+  }
+ }
  const shots=el('div',undefined,'shots');
  for(const shot of metadata.media?.screenshots||[]){const src=safeURL(shot.url);if(src){const img=el('img');img.src=src;img.loading='lazy';img.alt='Game screenshot';if(Number.isSafeInteger(shot.width)&&Number.isSafeInteger(shot.height)&&shot.width>0&&shot.height>0&&shot.width<=16384&&shot.height<=16384){img.width=shot.width;img.height=shot.height}shots.append(img)}}
  body.append(shots);appendVideos(body,metadata.videos);
@@ -180,7 +200,7 @@ async function library(){
   select.setAttribute('aria-label',label);const o=el('option',label);o.value='';select.append(o);
   for(const v of values){const option=el('option',v);option.value=v;select.append(option)}
  }
- if(initialType)type.value=initialType;
+ if(initialType)type.value=initialType;else type.value='game';
  const globalSearch=document.querySelector('#global-search');
  if(globalSearch){
   globalSearch.addEventListener('input',()=>{search.value=globalSearch.value;draw()});
@@ -261,7 +281,7 @@ async function library(){
     const tr=el('tr');
     const tdGame=el('td'),gameBox=el('div',undefined,'table-game'),img=el('img',undefined,'table-thumb');
     img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
-    const titleBtn=button(g.name,()=>showDetails(g),'table-title');
+    const titleBtn=button(g.name,()=>showDetails(g,all),'table-title');
     gameBox.append(img,titleBtn);tdGame.append(gameBox);
     const tdId=el('td',g.title_id||'Homebrew'),tdType=el('td'),badge=el('span',g.package_type,'badge type-'+(g.package_type||'unknown'));tdType.append(badge);
     const tdVer=el('td',g.version||'—'),tdSize=el('td',formatSize(g.size)),tdCat=el('td',g.category);
@@ -286,7 +306,7 @@ async function library(){
     head.append(el('span',g.package_type,'badge type-'+(g.package_type||'unknown')),el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · v${g.version||'—'} · ${formatSize(g.size)} · ${g.category}`));
     const sum=el('p',g.igdb?.summary||'No description available.','overview-summary');
     const acts=el('div',undefined,'overview-actions');
-    acts.append(button('Details',()=>showDetails(g),'primary'),button('Copy URL',()=>copy(g.package_url)));
+    acts.append(button('Details',()=>showDetails(g,all),'primary'),button('Copy URL',()=>copy(g.package_url)));
     if(signedIn){
      const fav=button(g.is_favorite?'★ Favorited':'☆ Favorite',async()=>toggleFav(g,draw),'icon-btn fav');fav.setAttribute('aria-pressed',String(Boolean(g.is_favorite)));
      const exc=button(g.is_excluded?'⊘ Excluded':'⊘ Exclude',async()=>toggleExc(g,draw),'icon-btn exc');exc.setAttribute('aria-pressed',String(Boolean(g.is_excluded)));
@@ -299,7 +319,7 @@ async function library(){
 
   const grid=el('div',undefined,'grid');
   for(const g of list){
-   const card=button('',()=>showDetails(g),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
+   const card=button('',()=>showDetails(g,all),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
    img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
    poster.append(img);
    const strip=el('div',`${(g.package_type||'pkg').toUpperCase()} · ${formatSize(g.size)}`,`card-status-strip type-${g.package_type||'unknown'}`);
