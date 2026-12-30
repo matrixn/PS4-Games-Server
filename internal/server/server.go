@@ -845,6 +845,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, root, rel string) {
 	}
 	http.ServeContent(w, r, s.Name(), s.ModTime(), f)
 }
+
 var validYouTubeID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
 func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
