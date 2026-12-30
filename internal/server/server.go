@@ -45,6 +45,24 @@ type attempt struct {
 	Count int
 	Since time.Time
 }
+type apiLogEntry struct {
+	Time       string `json:"time"`
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	IP         string `json:"ip"`
+	Status     int    `json:"status"`
+	DurationMs int64  `json:"duration_ms"`
+}
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
 type cachedStream struct {
 	URL     string
 	Expires time.Time
@@ -59,6 +77,7 @@ type App struct {
 	sessions    map[string]session
 	attempts    map[string]attempt
 	streamCache map[string]cachedStream
+	apiLogs     []apiLogEntry
 	ctx         context.Context
 	stop        context.CancelFunc
 	dataLock    *storage.Lock
@@ -242,6 +261,35 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 func (a *App) Handler(downloadOnly bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: 200}
+		w = sw
+		defer func() {
+			p := r.URL.Path
+			if p == "/api/v1/logs" || p == "/api/v1/api-logs" || p == "/api/v1/library/status" || p == "/api/v1/status" || p == "/health" {
+				return
+			}
+			if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/video/") || strings.HasPrefix(p, "/pkg/") || strings.HasPrefix(p, "/feeds/") {
+				ip, _, err := net.SplitHostPort(r.RemoteAddr)
+				if err != nil {
+					ip = r.RemoteAddr
+				}
+				entry := apiLogEntry{
+					Time:       time.Now().UTC().Format(time.RFC3339),
+					Method:     r.Method,
+					Path:       r.URL.RequestURI(),
+					IP:         ip,
+					Status:     sw.status,
+					DurationMs: time.Since(started).Milliseconds(),
+				}
+				a.mu.Lock()
+				a.apiLogs = append(a.apiLogs, entry)
+				if len(a.apiLogs) > 500 {
+					a.apiLogs = a.apiLogs[len(a.apiLogs)-500:]
+				}
+				a.mu.Unlock()
+			}
+		}()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -431,6 +479,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.taxonomy(w, r)
 		return
 	}
+	if route == "console/sync" {
+		a.consoleSync(w, r)
+		return
+	}
 	if route == "auth/login" && r.Method == "POST" {
 		a.login(w, r)
 		return
@@ -600,6 +652,57 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case "taxonomy":
 		a.taxonomy(w, r)
 		return
+	case "webhooks":
+		a.webhooks(w, r)
+		return
+	case "webhooks/test":
+		if r.Method == "POST" {
+			var wh webhookConfig
+			if b, err := os.ReadFile(filepath.Join(a.Config().DataDir, "webhooks.json")); err == nil {
+				_ = json.Unmarshal(b, &wh)
+			}
+			if wh.URL == "" {
+				fail(w, 400, "configure a webhook URL first")
+				return
+			}
+			if err := sendWebhookSync(wh.URL, "test", "Playarr Webhook Test", "Playarr webhook integration is working."); err != nil {
+				fail(w, 502, "webhook delivery failed: "+err.Error())
+				return
+			}
+			jsonOut(w, 200, map[string]string{"status": "test webhook sent"})
+			return
+		}
+	case "history":
+		if r.Method == "GET" {
+			jsonOut(w, 200, a.loadHistory())
+			return
+		}
+	case "backups":
+		a.backups(w, r)
+		return
+	case "api-logs":
+		if r.Method == "GET" {
+			anon := r.URL.Query().Get("anon") == "1"
+			a.mu.Lock()
+			out := make([]apiLogEntry, len(a.apiLogs))
+			copy(out, a.apiLogs)
+			a.mu.Unlock()
+			if anon {
+				for i := range out {
+					parts := strings.Split(out[i].IP, ".")
+					if len(parts) == 4 {
+						out[i].IP = parts[0] + "." + parts[1] + ".x.x"
+					} else if out[i].IP != "" {
+						out[i].IP = "anon"
+					}
+					if idx := strings.Index(out[i].Path, "?"); idx >= 0 {
+						out[i].Path = out[i].Path[:idx] + "?<redacted>"
+					}
+				}
+			}
+			jsonOut(w, 200, out)
+			return
+		}
 	}
 	fail(w, 404, "unknown endpoint or method")
 }
@@ -837,6 +940,178 @@ func (a *App) taxonomy(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]string{"status": "saved"})
 }
 
+type webhookConfig struct {
+	Enabled bool   `json:"enabled"`
+	URL     string `json:"url"`
+}
+
+func sendWebhookSync(target, event, title, message string) error {
+	payload, _ := json.Marshal(map[string]any{
+		"event":     event,
+		"title":     title,
+		"message":   message,
+		"source":    "Playarr",
+		"version":   Version,
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	})
+	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (a *App) webhooks(w http.ResponseWriter, r *http.Request) {
+	path := filepath.Join(a.Config().DataDir, "webhooks.json")
+	if r.Method == "GET" {
+		var wh webhookConfig
+		if b, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(b, &wh)
+		}
+		jsonOut(w, 200, wh)
+		return
+	}
+	if r.Method != "PUT" {
+		fail(w, 405, "GET or PUT required")
+		return
+	}
+	var wh webhookConfig
+	if !decode(w, r, &wh) {
+		return
+	}
+	if wh.URL != "" {
+		u, err := url.Parse(wh.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			fail(w, 400, "webhook URL must be http:// or https://")
+			return
+		}
+	}
+	if err := storage.JSON(path, wh); err != nil {
+		fail(w, 500, "webhook save failed")
+		return
+	}
+	jsonOut(w, 200, map[string]string{"status": "saved"})
+}
+
+type historyEntry struct {
+	Time string `json:"time"`
+	Path string `json:"path"`
+	IP   string `json:"ip"`
+}
+
+func (a *App) loadHistory() []historyEntry {
+	path := filepath.Join(a.Config().DataDir, "history.json")
+	var items []historyEntry
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &items)
+	}
+	if items == nil {
+		items = []historyEntry{}
+	}
+	return items
+}
+
+func (a *App) recordHistory(pkgPath, remoteAddr string) {
+	ip, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		ip = remoteAddr
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	items := a.loadHistory()
+	items = append([]historyEntry{{Time: time.Now().UTC().Format(time.RFC3339), Path: pkgPath, IP: ip}}, items...)
+	if len(items) > 200 {
+		items = items[:200]
+	}
+	_ = storage.JSON(filepath.Join(a.Config().DataDir, "history.json"), items)
+}
+
+func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
+	path := filepath.Join(a.Config().DataDir, "console-sync.json")
+	if r.Method == "GET" {
+		data := map[string]any{"installed": []map[string]string{}, "updated_at": ""}
+		if b, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(b, &data)
+		}
+		jsonOut(w, 200, data)
+		return
+	}
+	if r.Method != "POST" {
+		fail(w, 405, "GET or POST required")
+		return
+	}
+	var payload struct {
+		ConsoleID string              `json:"console_id"`
+		Installed []map[string]string `json:"installed"`
+	}
+	if !decode(w, r, &payload) {
+		return
+	}
+	record := map[string]any{
+		"console_id": payload.ConsoleID,
+		"installed":  payload.Installed,
+		"updated_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := storage.JSON(path, record); err != nil {
+		fail(w, 500, "sync save failed")
+		return
+	}
+	jsonOut(w, 200, map[string]string{"status": "synced"})
+}
+
+func (a *App) backups(w http.ResponseWriter, r *http.Request) {
+	dataDir := a.Config().DataDir
+	backupDir := filepath.Join(dataDir, "backups")
+	if r.Method == "GET" {
+		entries, _ := os.ReadDir(backupDir)
+		out := []map[string]any{}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			if info, err := e.Info(); err == nil {
+				out = append(out, map[string]any{"name": e.Name(), "size": info.Size(), "time": info.ModTime().UTC().Format(time.RFC3339)})
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i]["name"].(string) > out[j]["name"].(string) })
+		jsonOut(w, 200, out)
+		return
+	}
+	if r.Method != "POST" {
+		fail(w, 405, "GET or POST required")
+		return
+	}
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		fail(w, 500, "cannot create backups folder")
+		return
+	}
+	bundle := map[string]any{"created_at": time.Now().UTC().Format(time.RFC3339), "version": Version}
+	for _, name := range []string{"taxonomy.json", "favorites.json", "exclusions.json", "metadata-overrides.json", "webhooks.json", "console-sync.json"} {
+		if b, err := os.ReadFile(filepath.Join(dataDir, name)); err == nil {
+			var parsed any
+			if json.Unmarshal(b, &parsed) == nil {
+				bundle[name] = parsed
+			}
+		}
+	}
+	filename := fmt.Sprintf("playarr-backup-%s.json", time.Now().UTC().Format("20060102-150405"))
+	if err := storage.JSON(filepath.Join(backupDir, filename), bundle); err != nil {
+		fail(w, 500, "backup write failed")
+		return
+	}
+	jsonOut(w, 201, map[string]string{"name": filename, "status": "created"})
+}
+
 func (a *App) overrides(w http.ResponseWriter, r *http.Request) {
 	dir := a.Config().DataDir
 	if r.Method == "GET" {
@@ -996,6 +1271,9 @@ func (a *App) download(w http.ResponseWriter, r *http.Request) {
 			}
 			// The published snapshot authorizes this root. Pending mapping edits
 			// must not break downloads belonging to the current/completing job.
+			if r.Method == "GET" && r.Header.Get("Range") == "" {
+				go a.recordHistory("/pkg/"+rel, r.RemoteAddr)
+			}
 			serveFile(w, r, v.Root, v.Relative)
 			return
 		}

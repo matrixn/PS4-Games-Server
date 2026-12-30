@@ -789,6 +789,32 @@ async function admin(){
  let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);document.querySelector('#logout').hidden=false;
 
  if(tab==='logs'){
+  const modeRow=el('div',undefined,'row');modeRow.style.marginBottom='12px';
+  const apiPanel=el('div',undefined,'panel');apiPanel.hidden=true;
+  const apiBar=el('div',undefined,'logs-toolbar');
+  const anonWrap=el('label','Anonymize IPs & queries for debugging');
+  const anonChk=el('input');anonChk.type='checkbox';anonChk.checked=true;anonWrap.append(anonChk);
+  const apiPre=el('pre',undefined,'server-log');apiPre.setAttribute('role','log');
+  let apiLines=[];
+  async function loadApiLogs(){
+   try{
+    const list=await api('api-logs'+(anonChk.checked?'?anon=1':''),'GET',undefined,true);
+    apiLines=list.map(e=>`${e.time} [${e.status}] ${e.method} ${e.path} (${e.ip}) ${e.duration_ms}ms`);
+    apiPre.textContent=apiLines.join('\n')||'No API access logs recorded yet.';
+    apiPre.scrollTop=apiPre.scrollHeight;
+   }catch{}
+  }
+  anonChk.addEventListener('change',loadApiLogs);
+  apiBar.append(anonWrap,button('Download API Logs',()=>{
+   const blob=new Blob([apiLines.join('\n')],{type:'text/plain;charset=utf-8'});
+   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='playarr-api-access.log';a.click();URL.revokeObjectURL(a.href);
+  },'primary'));
+  apiPanel.append(apiBar,apiPre);
+  modeRow.append(
+   button('Server Logs',()=>{logPanel.hidden=false;apiPanel.hidden=true},'primary'),
+   button('API Access Logs',()=>{logPanel.hidden=true;apiPanel.hidden=false;loadApiLogs()})
+  );
+  content.append(modeRow,apiPanel);
   const logPanel=el('div',undefined,'panel'),bar=el('div',undefined,'logs-toolbar'),info=el('span',undefined,'muted'),btns=el('div',undefined,'row');
   const filter=el('select');filter.style.width='auto';
   for(const lvl of [['','All Levels'],['error','Errors'],['warn','Warnings'],['info','Info']]) {const o=el('option',lvl[1]);o.value=lvl[0];filter.append(o)}
@@ -853,6 +879,15 @@ async function admin(){
    const about=el('div',undefined,'panel');
    about.append(el('h2','About Playarr'),el('p',`Data folder: ${c.data_dir} · Public URL: ${c.public_url||'Not set'} · Auto-scan: ${c.scan.interval_minutes?`Every ${c.scan.interval_minutes} min`:'Manual only'}`,'muted'));
    content.append(about);
+   const histPanel=el('div',undefined,'panel');histPanel.append(el('h2','Recent Downloads (History)'));
+   const histPre=el('pre',undefined,'server-log');histPre.style.maxHeight='180px';
+   api('history').then(items=>{histPre.textContent=items.length?items.slice(0,50).map(i=>`${i.time}  ${i.ip}  ${i.path}`).join('\n'):'No downloads recorded yet.';}).catch(()=>{});
+   histPanel.append(histPre);content.append(histPanel);
+   const bkPanel=el('div',undefined,'panel');bkPanel.append(el('h2','Config & Metadata Backups'));
+   const bkList=el('pre',undefined,'server-log');bkList.style.maxHeight='140px';
+   async function loadBks(){try{const bks=await api('backups');bkList.textContent=bks.length?bks.map(b=>`${b.time}  ${b.name} (${formatSize(b.size)})`).join('\n'):'No backups created yet.';}catch{}}
+   bkPanel.append(button('Create Backup Now',async()=>{const r=await api('backups','POST',{});notify('Backup created: '+r.name);await loadBks();},'primary'),bkList);
+   loadBks();content.append(bkPanel);
   }
   async function refresh(){if(refreshing)return;refreshing=true;try{const b=await api('status','GET',undefined,true);scan.update(b.scan,b.packages);stats.replaceChildren();for(const [n,label]of [[b.packages,'available packages'],[b.scan.inspected,'read this scan'],[b.scan.reused,'reused from cache'],[b.scan.errors.length,'warnings']]){const stat=el('div',undefined,'stat');stat.append(el('strong',n||0),el('span',label));stats.append(stat)}if(b.restart_required)notify('Settings saved. Restart the server to apply network or data-folder changes.')}catch(e){notify(e.message,true)}finally{refreshing=false}}
   await refresh();setInterval(refresh,2000);return;
@@ -879,6 +914,18 @@ async function admin(){
   getGeneral=generalFields(panel,c);
   const secPanel=el('div',undefined,'panel');secPanel.append(el('h2','Security'));getAdmin=securityFields(secPanel,c);content.append(secPanel);
   const uiPanel=el('div',undefined,'panel');uiPanel.append(el('h2','UI Settings'));saveUI=uiSettingsFields(uiPanel);content.append(uiPanel);
+  const whPanel=el('div',undefined,'panel');whPanel.append(el('h2','Webhooks'));
+  api('webhooks').then(wh=>{
+   const whEn=field(whPanel,'Enable Webhook notifications',Boolean(wh.enabled),'checkbox');
+   const whUrl=field(whPanel,'Webhook URL (Discord/HTTP POST)',wh.url||'','url','Receives JSON event payloads.');
+   const whRow=el('div',undefined,'row');
+   whRow.append(
+    button('Save Webhook',async()=>{await api('webhooks','PUT',{enabled:whEn.checked,url:whUrl.value.trim()});notify('Webhook saved.');},'primary'),
+    button('Test Webhook',async()=>{await api('webhooks/test','POST',{});notify('Test webhook sent.');})
+   );
+   whPanel.append(whRow);
+  }).catch(()=>{});
+  content.append(whPanel);
  }
  const saveBar=el('div',undefined,'settings-toolbar');
  saveBar.append(el('span','Changes apply to this settings page.','settings-toolbar-info'));
