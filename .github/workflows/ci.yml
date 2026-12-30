@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 name: Native checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
 jobs:
   native:
     if: github.event_name != 'workflow_dispatch'
