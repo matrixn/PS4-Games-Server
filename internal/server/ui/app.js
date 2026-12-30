@@ -106,8 +106,8 @@ function appendVideos(panel,videos){
  }
  if(seen.size){section.prepend(el('h3','Videos'));panel.append(section)}
 }
-function showDetails(game,allPackages=[]){
- const panel=document.querySelector('#detail-content');
+function showDetails(game,allPackages=[],targetContainer=null,onBack=null){
+ const panel=targetContainer||document.querySelector('#detail-content');
  const metadata=game.igdb||{};
  const hero=el('div',undefined,'hero-header');
  const cover=el('img',undefined,'hero-cover');
@@ -123,7 +123,10 @@ function showDetails(game,allPackages=[]){
  if(game.min_fw)addPill(`Min FW ${game.min_fw}`);
  if(game.category)addPill(game.category);
  for(const g of (metadata.genres||[]).slice(0,3))addPill(g);
- info.append(pills,button('Copy package URL',()=>copy(game.package_url),'primary'));
+ const actRow=el('div',undefined,'row');
+ if(onBack)actRow.append(button('← Back to Games',onBack));
+ actRow.append(button('Copy package URL',()=>copy(game.package_url),'primary'));
+ info.append(pills,actRow);
  hero.append(cover,info);
 
  const body=el('div',undefined,'hero-body');
@@ -157,7 +160,7 @@ function showDetails(game,allPackages=[]){
  const technical=el('details');technical.append(el('summary','All metadata'),el('pre',JSON.stringify(game,null,2)));
  body.append(technical);
  panel.replaceChildren(hero,body);
- document.querySelector('#details').showModal();
+ if(!targetContainer)document.querySelector('#details').showModal();
 }
 document.querySelector('#close-details').onclick=()=>document.querySelector('#details').close();
 document.querySelector('#details').addEventListener('close',()=>document.querySelector('#detail-content').replaceChildren());
@@ -287,7 +290,7 @@ async function library(){
     const tr=el('tr');
     const tdGame=el('td'),gameBox=el('div',undefined,'table-game'),img=el('img',undefined,'table-thumb');
     img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
-    const titleBtn=button(g.name,()=>showDetails(g,all),'table-title');
+    const titleBtn=button(g.name,()=>showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent='Games';draw()}),'table-title');
     gameBox.append(img,titleBtn);tdGame.append(gameBox);
     const tdId=el('td',g.title_id||'Homebrew'),tdType=el('td'),badge=el('span',g.package_type,'badge type-'+(g.package_type||'unknown'));tdType.append(badge);
     const tdVer=el('td',g.version||'—'),tdSize=el('td',formatSize(g.size)),tdCat=el('td',g.category);
@@ -312,7 +315,7 @@ async function library(){
     head.append(el('span',g.package_type,'badge type-'+(g.package_type||'unknown')),el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · v${g.version||'—'} · ${formatSize(g.size)} · ${g.category}`));
     const sum=el('p',g.igdb?.summary||'No description available.','overview-summary');
     const acts=el('div',undefined,'overview-actions');
-    acts.append(button('Details',()=>showDetails(g,all),'primary'),button('Copy URL',()=>copy(g.package_url)));
+    acts.append(button('Details',()=>showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent='Games';draw()}),'primary'),button('Copy URL',()=>copy(g.package_url)));
     if(signedIn){
      const fav=button(g.is_favorite?'★ Favorited':'☆ Favorite',async()=>toggleFav(g,draw),'icon-btn fav');fav.setAttribute('aria-pressed',String(Boolean(g.is_favorite)));
      const exc=button(g.is_excluded?'⊘ Excluded':'⊘ Exclude',async()=>toggleExc(g,draw),'icon-btn exc');exc.setAttribute('aria-pressed',String(Boolean(g.is_excluded)));
@@ -325,7 +328,7 @@ async function library(){
 
   const grid=el('div',undefined,'grid');
   for(const g of list){
-   const card=button('',()=>showDetails(g,all),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
+   const card=button('',()=>showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent='Games';draw()}),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
    img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
    poster.append(img);
    const strip=el('div',`${(g.package_type||'pkg').toUpperCase()} · ${formatSize(g.size)}`,`card-status-strip type-${g.package_type||'unknown'}`);
