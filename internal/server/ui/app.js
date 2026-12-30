@@ -23,10 +23,17 @@ function translateChrome(){
 function slugify(s){
  return String(s||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 }
-function getTaxOverrides(){try{return JSON.parse(localStorage.getItem('ps4_taxonomy_overrides')||'{}')}catch{return {}}}
-function saveTaxOverrides(m){localStorage.setItem('ps4_taxonomy_overrides',JSON.stringify(m))}
-function getManualTags(){try{return JSON.parse(localStorage.getItem('ps4_manual_tags')||'[]')}catch{return []}}
-function saveManualTags(a){localStorage.setItem('ps4_manual_tags',JSON.stringify(a))}
+let serverTaxOverrides=null,serverManualTags=null;
+async function loadTaxonomy(){
+ try{const r=await fetch('/api/v1/taxonomy');if(r.ok){const d=await r.json();serverTaxOverrides=d.overrides||{};serverManualTags=d.manual||[];localStorage.setItem('ps4_taxonomy_overrides',JSON.stringify(serverTaxOverrides));localStorage.setItem('ps4_manual_tags',JSON.stringify(serverManualTags));}}catch{}
+}
+async function syncTaxonomyToServer(){
+ try{await api('taxonomy','PUT',{overrides:getTaxOverrides(),manual:getManualTags()})}catch{}
+}
+function getTaxOverrides(){if(serverTaxOverrides)return serverTaxOverrides;try{return JSON.parse(localStorage.getItem('ps4_taxonomy_overrides')||'{}')}catch{return {}}}
+function saveTaxOverrides(m){serverTaxOverrides=m;localStorage.setItem('ps4_taxonomy_overrides',JSON.stringify(m));syncTaxonomyToServer()}
+function getManualTags(){if(serverManualTags)return serverManualTags;try{return JSON.parse(localStorage.getItem('ps4_manual_tags')||'[]')}catch{return []}}
+function saveManualTags(a){serverManualTags=a;localStorage.setItem('ps4_manual_tags',JSON.stringify(a));syncTaxonomyToServer()}
 function tagLabel(slug,raw){
  const ov=getTaxOverrides();
  if(ov[slug])return ov[slug];
@@ -898,4 +905,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

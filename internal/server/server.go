@@ -45,18 +45,23 @@ type attempt struct {
 	Count int
 	Since time.Time
 }
+type cachedStream struct {
+	URL     string
+	Expires time.Time
+}
 type App struct {
-	mu       sync.Mutex
-	cfg      config.Config
-	initial  config.Config
-	path     string
-	engine   *scanner.Engine
-	token    string
-	sessions map[string]session
-	attempts map[string]attempt
-	ctx      context.Context
-	stop     context.CancelFunc
-	dataLock *storage.Lock
+	mu          sync.Mutex
+	cfg         config.Config
+	initial     config.Config
+	path        string
+	engine      *scanner.Engine
+	token       string
+	sessions    map[string]session
+	attempts    map[string]attempt
+	streamCache map[string]cachedStream
+	ctx         context.Context
+	stop        context.CancelFunc
+	dataLock    *storage.Lock
 }
 
 func New(ctx context.Context, path string, c config.Config) (*App, error) {
@@ -72,7 +77,7 @@ func New(ctx context.Context, path string, c config.Config) (*App, error) {
 	ctx, stop := context.WithCancel(ctx)
 	e.Enricher = metadata.New()
 	e.RestoreMetadata(ctx, c)
-	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}}
+	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}}
 	if !c.Configured {
 		a.token = config.Token()
 	}
@@ -180,7 +185,8 @@ func (a *App) cacheArtworkTask(ctx context.Context, c config.Config, force bool)
 			if err != nil {
 				continue
 			}
-			resp, err := http.DefaultClient.Do(req)
+			artClient := &http.Client{Timeout: 15 * time.Second}
+			resp, err := artClient.Do(req)
 			if err != nil || resp.StatusCode != 200 {
 				if resp != nil {
 					resp.Body.Close()
@@ -421,6 +427,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"csrf": s.CSRF, "config": c, "igdb_secret_set": secretSet})
 		return
 	}
+	if route == "taxonomy" && r.Method == "GET" {
+		a.taxonomy(w, r)
+		return
+	}
 	if route == "auth/login" && r.Method == "POST" {
 		a.login(w, r)
 		return
@@ -586,6 +596,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 	case "metadata/overrides":
 		a.overrides(w, r)
+		return
+	case "taxonomy":
+		a.taxonomy(w, r)
 		return
 	}
 	fail(w, 404, "unknown endpoint or method")
@@ -781,6 +794,49 @@ func (a *App) directories(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, map[string]any{"path": p, "parent": filepath.Dir(p), "directories": dirs, "roots": roots, "path_help": "Paths belong to the server. In Docker use container paths; add host folders through Compose bind mounts."})
 }
+
+type taxonomyData struct {
+	Overrides map[string]string   `json:"overrides"`
+	Manual    []map[string]string `json:"manual"`
+}
+
+func (a *App) taxonomy(w http.ResponseWriter, r *http.Request) {
+	path := filepath.Join(a.Config().DataDir, "taxonomy.json")
+	if r.Method == "GET" {
+		data := taxonomyData{Overrides: map[string]string{}, Manual: []map[string]string{}}
+		if b, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(b, &data)
+		}
+		if data.Overrides == nil {
+			data.Overrides = map[string]string{}
+		}
+		if data.Manual == nil {
+			data.Manual = []map[string]string{}
+		}
+		jsonOut(w, 200, data)
+		return
+	}
+	if r.Method != "PUT" {
+		fail(w, 405, "GET or PUT required")
+		return
+	}
+	var data taxonomyData
+	if !decode(w, r, &data) {
+		return
+	}
+	if data.Overrides == nil {
+		data.Overrides = map[string]string{}
+	}
+	if data.Manual == nil {
+		data.Manual = []map[string]string{}
+	}
+	if err := storage.JSON(path, data); err != nil {
+		fail(w, 500, "taxonomy write failed")
+		return
+	}
+	jsonOut(w, 200, map[string]string{"status": "saved"})
+}
+
 func (a *App) overrides(w http.ResponseWriter, r *http.Request) {
 	dir := a.Config().DataDir
 	if r.Method == "GET" {
@@ -858,6 +914,17 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid YouTube video ID")
 		return
 	}
+	a.mu.Lock()
+	if cached, ok := a.streamCache[id]; ok && time.Now().Before(cached.Expires) {
+		a.mu.Unlock()
+		if r.URL.Query().Get("redirect") == "1" {
+			http.Redirect(w, r, cached.URL, http.StatusFound)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"id": id, "url": cached.URL, "format": "mp4", "cached": true})
+		return
+	}
+	a.mu.Unlock()
 	bin, err := exec.LookPath("yt-dlp")
 	if err != nil {
 		fail(w, 503, "yt-dlp is not available on this server")
@@ -885,6 +952,19 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 		fail(w, 502, "unexpected stream URL")
 		return
 	}
+	a.mu.Lock()
+	if a.streamCache == nil {
+		a.streamCache = map[string]cachedStream{}
+	}
+	if len(a.streamCache) > 256 {
+		for k, v := range a.streamCache {
+			if time.Now().After(v.Expires) {
+				delete(a.streamCache, k)
+			}
+		}
+	}
+	a.streamCache[id] = cachedStream{URL: streamURL, Expires: time.Now().Add(45 * time.Minute)}
+	a.mu.Unlock()
 	if r.URL.Query().Get("redirect") == "1" {
 		http.Redirect(w, r, streamURL, http.StatusFound)
 		return
