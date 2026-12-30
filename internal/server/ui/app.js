@@ -1001,24 +1001,66 @@ async function admin(){
   if(tab==='tasks'){
    const tp=el('div',undefined,'panel');
    tp.append(el('h2','Scheduled Tasks'));
-   const tbl=el('table',undefined,'sonarr-table');
+   const tbl=el('table',undefined,'sonarr-table tasks-table');
    tbl.innerHTML='<thead><tr><th>Name</th><th>Interval</th><th>Mode</th><th>Action</th></tr></thead>';
    const tb=el('tbody');
-   try{
-    const tasks=await api('tasks','GET',undefined,true);
-    for(const tk of tasks){
-     const tr=el('tr');
-     tr.append(el('td',tk.name),el('td',tk.interval),el('td',tk.force?'Replace All':'Missing Only'));
-     const td=el('td');
-     td.append(button('▶ Run',async()=>{
-      const res=await api(tk.endpoint,'POST',{force:Boolean(tk.force)});
-      notify(tk.endpoint==='tasks/cache-images'?`Artwork cache complete: ${res.updated} updated / ${res.checked} checked.`:'Task started.');
-      await refresh();
-     },'primary'));
-     tr.append(td);tb.append(tr);
-    }
-   }catch{}
    tbl.append(tb);tp.append(tbl);content.append(tp);
+   const taskViews=new Map();
+   function ensureTaskRow(tk){
+    if(taskViews.has(tk.id))return taskViews.get(tk.id);
+    const tr=el('tr',undefined,'task-main-row');
+    tr.append(el('td',tk.name),el('td',tk.interval),el('td',tk.force?'Replace All':'Missing Only'));
+    const td=el('td');
+    const runBtn=button('▶ Run',async()=>{
+     await api(tk.endpoint,'POST',{force:Boolean(tk.force)});
+     notify(`Started: ${tk.name}`);
+     await refreshTasks();
+    },'primary');
+    td.append(runBtn);tr.append(td);
+    const dtr=el('tr',undefined,'task-detail-row');
+    const dtd=el('td');dtd.colSpan=4;
+    const head=el('div',undefined,'task-status-head');
+    const badge=el('span','Idle','badge');
+    const counts=el('span','','muted');
+    const barWrap=el('div',undefined,'task-bar');
+    const barFill=el('div',undefined,'task-bar-fill');
+    barWrap.append(barFill);
+    const miniLog=el('pre','','task-mini-log');
+    head.append(badge,counts);
+    dtd.append(head,barWrap,miniLog);
+    dtr.append(dtd);
+    tb.append(tr,dtr);
+    const view={runBtn,badge,counts,barFill,miniLog,dtr};
+    taskViews.set(tk.id,view);
+    return view;
+   }
+   function updateTaskView(tk){
+    const v=ensureTaskRow(tk);
+    const s=tk.status||{phase:'idle',done:0,total:0,logs:[]};
+    const running=Boolean(s.running);
+    const phase=s.phase||'idle';
+    const pct=s.total>0?Math.min(100,Math.round((s.done/s.total)*100)):(running?35:phase==='complete'?100:0);
+    v.runBtn.disabled=running;
+    v.badge.textContent=running?'Running':phase==='complete'?'Complete':phase==='failed'?'Failed':phase==='cancelled'?'Stopped':'Idle';
+    v.badge.className='badge '+(running?'type-update':phase==='complete'?'type-game':phase==='failed'?'type-dlc':'type-unknown');
+    const parts=[];
+    if(s.total>0)parts.push(`${s.done} / ${s.total} (${pct}%)`);
+    if(s.current)parts.push(s.current);
+    v.counts.textContent=parts.join(' · ');
+    v.barFill.style.width=`${pct}%`;
+    v.barFill.className='task-bar-fill'+(running?' running':phase==='complete'?' done':phase==='failed'?' failed':'');
+    const lines=Array.isArray(s.logs)?s.logs:[];
+    const text=lines.length?lines.join('\n'):(s.current||'No runs yet in this session.');
+    if(v.miniLog.textContent!==text){v.miniLog.textContent=text;v.miniLog.scrollTop=v.miniLog.scrollHeight;}
+   }
+   async function refreshTasks(){
+    try{
+     const list=await api('tasks','GET',undefined,true);
+     for(const tk of list)updateTaskView(tk);
+    }catch{}
+   }
+   await refreshTasks();
+   setInterval(refreshTasks,1500);
   }
   if(tab==='status'){
    const about=el('div',undefined,'panel');

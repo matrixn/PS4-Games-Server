@@ -79,6 +79,18 @@ type cachedStream struct {
 	URL     string
 	Expires time.Time
 }
+type taskStatus struct {
+	ID      string   `json:"id"`
+	Running bool     `json:"running"`
+	Done    int      `json:"done"`
+	Total   int      `json:"total"`
+	Phase   string   `json:"phase"`
+	Current string   `json:"current"`
+	LastRun string   `json:"last_run,omitempty"`
+	Error   string   `json:"error,omitempty"`
+	Logs    []string `json:"logs"`
+}
+
 type App struct {
 	mu          sync.Mutex
 	cfg         config.Config
@@ -92,6 +104,8 @@ type App struct {
 	videoBusy   map[string]bool
 	videoMu     sync.Mutex
 	videoTask   bool
+	taskMu      sync.Mutex
+	taskStates  map[string]*taskStatus
 	apiLogs     []apiLogEntry
 	videoLogs   []videoLogEntry
 	ctx         context.Context
@@ -112,7 +126,7 @@ func New(ctx context.Context, path string, c config.Config) (*App, error) {
 	ctx, stop := context.WithCancel(ctx)
 	e.Enricher = metadata.New()
 	e.RestoreMetadata(ctx, c)
-	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}}
+	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}, taskStates: map[string]*taskStatus{}}
 	if !c.Configured {
 		a.token = config.Token()
 	}
@@ -184,72 +198,162 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 		}
 	}
 }
+func (a *App) taskStart(id, phase string, total int, msg string) {
+	a.taskMu.Lock()
+	defer a.taskMu.Unlock()
+	if a.taskStates == nil {
+		a.taskStates = map[string]*taskStatus{}
+	}
+	ts := &taskStatus{ID: id, Running: true, Done: 0, Total: total, Phase: phase, Current: msg, LastRun: time.Now().UTC().Format(time.RFC3339)}
+	if msg != "" {
+		ts.Logs = []string{time.Now().UTC().Format("15:04:05") + " " + msg}
+	}
+	a.taskStates[id] = ts
+}
+
+func (a *App) taskUpdate(id string, done, total int, current, logLine string) {
+	a.taskMu.Lock()
+	defer a.taskMu.Unlock()
+	if a.taskStates == nil {
+		a.taskStates = map[string]*taskStatus{}
+	}
+	ts := a.taskStates[id]
+	if ts == nil {
+		ts = &taskStatus{ID: id}
+		a.taskStates[id] = ts
+	}
+	ts.Done = done
+	if total >= 0 {
+		ts.Total = total
+	}
+	if current != "" {
+		ts.Current = current
+	}
+	if logLine != "" {
+		ts.Logs = append(ts.Logs, time.Now().UTC().Format("15:04:05")+" "+logLine)
+		if len(ts.Logs) > 20 {
+			ts.Logs = ts.Logs[len(ts.Logs)-20:]
+		}
+	}
+}
+
+func (a *App) taskFinish(id, phase, summary, errMsg string) {
+	a.taskMu.Lock()
+	defer a.taskMu.Unlock()
+	if a.taskStates == nil {
+		a.taskStates = map[string]*taskStatus{}
+	}
+	ts := a.taskStates[id]
+	if ts == nil {
+		ts = &taskStatus{ID: id}
+		a.taskStates[id] = ts
+	}
+	ts.Running = false
+	ts.Phase = phase
+	ts.LastRun = time.Now().UTC().Format(time.RFC3339)
+	ts.Error = errMsg
+	if errMsg != "" {
+		ts.Current = errMsg
+		ts.Logs = append(ts.Logs, time.Now().UTC().Format("15:04:05")+" ERROR: "+errMsg)
+	} else if summary != "" {
+		ts.Current = summary
+		ts.Logs = append(ts.Logs, time.Now().UTC().Format("15:04:05")+" "+summary)
+	}
+	if len(ts.Logs) > 20 {
+		ts.Logs = ts.Logs[len(ts.Logs)-20:]
+	}
+}
+
+func (a *App) taskSnapshot(id string) taskStatus {
+	a.taskMu.Lock()
+	defer a.taskMu.Unlock()
+	if a.taskStates == nil || a.taskStates[id] == nil {
+		return taskStatus{ID: id, Phase: "idle", Logs: []string{}}
+	}
+	src := a.taskStates[id]
+	cp := *src
+	cp.Logs = append([]string{}, src.Logs...)
+	return cp
+}
+
 func (a *App) cacheArtworkTask(ctx context.Context, c config.Config, force bool) (int, int) {
+	taskID := "cache-missing"
+	if force {
+		taskID = "cache-force"
+	}
 	coversDir := c.CoversDir()
 	_ = os.MkdirAll(coversDir, 0700)
-	checked, updated := 0, 0
+	type artItem struct {
+		key, rawURL, dst string
+	}
+	var items []artItem
 	for _, cat := range a.Engine().Catalogs(c) {
 		for _, rec := range cat.Data {
-			select {
-			case <-ctx.Done():
-				return checked, updated
-			default:
-			}
-			if rec.CoverURL == nil || *rec.CoverURL == "" {
+			if rec.CoverURL == nil || *rec.CoverURL == "" || rec.TitleID == nil || *rec.TitleID == "" {
 				continue
 			}
 			u, err := url.Parse(*rec.CoverURL)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-				continue
-			}
-			if strings.HasPrefix(u.Path, "/covers/") {
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.HasPrefix(u.Path, "/covers/") {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(u.Path))
 			if ext != ".png" && ext != ".jpg" && ext != ".jpeg" {
 				ext = ".jpg"
 			}
-			key := ""
-			if rec.TitleID != nil && *rec.TitleID != "" {
-				key = *rec.TitleID
-			}
-			if key == "" {
-				continue
-			}
-			dst := filepath.Join(coversDir, filepath.Base(key)+ext)
-			checked++
-			if !force && ps4.ValidImageFile(dst) {
-				continue
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, *rec.CoverURL, nil)
-			if err != nil {
-				continue
-			}
-			artClient := &http.Client{Timeout: 15 * time.Second}
-			resp, err := artClient.Do(req)
-			if err != nil || resp.StatusCode != 200 {
-				if resp != nil {
-					resp.Body.Close()
-				}
-				continue
-			}
-			data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-			resp.Body.Close()
-			if err != nil || len(data) == 0 {
-				continue
-			}
-			tmp := dst + ".tmp"
-			if os.WriteFile(tmp, data, 0600) == nil && ps4.ValidImageFile(tmp) {
-				if os.Rename(tmp, dst) == nil {
-					updated++
-				} else {
-					_ = os.Remove(tmp)
-				}
-			} else {
-				_ = os.Remove(tmp)
-			}
+			items = append(items, artItem{key: *rec.TitleID, rawURL: *rec.CoverURL, dst: filepath.Join(coversDir, filepath.Base(*rec.TitleID)+ext)})
 		}
 	}
+	modeLabel := "missing artwork"
+	if force {
+		modeLabel = "all artwork (replace)"
+	}
+	a.taskStart(taskID, "running", len(items), fmt.Sprintf("Checking %d items (%s)...", len(items), modeLabel))
+	checked, updated, skipped, failed := 0, 0, 0, 0
+	for _, it := range items {
+		select {
+		case <-ctx.Done():
+			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d updated).", checked, len(items), updated), "")
+			return checked, updated
+		default:
+		}
+		checked++
+		if !force && ps4.ValidImageFile(it.dst) {
+			skipped++
+			a.taskUpdate(taskID, checked, len(items), fmt.Sprintf("Skipped %s (cached)", it.key), "")
+			continue
+		}
+		a.taskUpdate(taskID, checked-1, len(items), fmt.Sprintf("Downloading cover %s...", it.key), "")
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, it.rawURL, nil)
+		if err != nil {
+			failed++
+			continue
+		}
+		artClient := &http.Client{Timeout: 15 * time.Second}
+		resp, err := artClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			failed++
+			a.taskUpdate(taskID, checked, len(items), it.key+" failed", fmt.Sprintf("Failed %s", it.key))
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		resp.Body.Close()
+		if err != nil || len(data) == 0 {
+			failed++
+			continue
+		}
+		tmp := it.dst + ".tmp"
+		if os.WriteFile(tmp, data, 0600) == nil && ps4.ValidImageFile(tmp) && os.Rename(tmp, it.dst) == nil {
+			updated++
+			a.taskUpdate(taskID, checked, len(items), fmt.Sprintf("Cached %s", it.key), fmt.Sprintf("Cached %s (%d KB)", it.key, len(data)/1024))
+		} else {
+			_ = os.Remove(tmp)
+			failed++
+		}
+	}
+	a.taskFinish(taskID, "complete", fmt.Sprintf("Done: %d updated, %d skipped, %d failed (of %d).", updated, skipped, failed, checked), "")
 	return checked, updated
 }
 func jsonOut(w http.ResponseWriter, status int, v any) {
@@ -663,13 +767,39 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			if c.Scan.IntervalMinutes > 0 {
 				interval = fmt.Sprintf("Every %d min", c.Scan.IntervalMinutes)
 			}
+			scanSt := a.Engine().Status()
+			scanDone, scanTotal := scanSt.Visited, scanSt.Total
+			if scanSt.Phase == "metadata" && scanSt.MetadataTotal > 0 {
+				scanDone, scanTotal = scanSt.MetadataDone, scanSt.MetadataTotal
+			}
+			scanLogs := []string{}
+			if scanSt.Current != "" {
+				scanLogs = append(scanLogs, scanSt.Current)
+			}
+			for i := len(scanSt.Errors) - 1; i >= 0 && len(scanLogs) < 8; i-- {
+				scanLogs = append(scanLogs, "WARN: "+scanSt.Errors[i])
+			}
+			scanStatus := taskStatus{
+				ID:      "scan",
+				Running: scanSt.Running,
+				Done:    scanDone,
+				Total:   scanTotal,
+				Phase:   scanSt.Phase,
+				Current: scanSt.Current,
+				Logs:    scanLogs,
+			}
+			if scanStatus.Phase == "" {
+				scanStatus.Phase = "idle"
+			}
+			rescanStatus := scanStatus
+			rescanStatus.ID = "rescan"
 			jsonOut(w, 200, []map[string]any{
-				{"id": "scan", "name": "Scan Library", "interval": interval, "endpoint": "scan", "force": false},
-				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true},
-				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false},
-				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true},
-				{"id": "cache-videos", "name": "Pre-cache Missing Videos (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false},
-				{"id": "cache-videos-force", "name": "Refresh All Videos (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true},
+				{"id": "scan", "name": "Scan Library", "interval": interval, "endpoint": "scan", "force": false, "status": scanStatus},
+				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true, "status": rescanStatus},
+				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false, "status": a.taskSnapshot("cache-missing")},
+				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true, "status": a.taskSnapshot("cache-force")},
+				{"id": "cache-videos", "name": "Pre-cache Missing Videos (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false, "status": a.taskSnapshot("cache-videos")},
+				{"id": "cache-videos-force", "name": "Refresh All Videos (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true, "status": a.taskSnapshot("cache-videos-force")},
 			})
 			return
 		}
@@ -681,8 +811,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			if !decode(w, r, &b) {
 				return
 			}
-			checked, updated := a.cacheArtworkTask(r.Context(), a.Config(), b.Force)
-			jsonOut(w, 200, map[string]any{"checked": checked, "updated": updated, "force": b.Force})
+			go a.cacheArtworkTask(a.ctx, a.Config(), b.Force)
+			jsonOut(w, 200, map[string]any{"started": true, "force": b.Force})
 			return
 		}
 	case "tasks/cache-videos":
@@ -1519,6 +1649,10 @@ func (a *App) collectLibraryVideoIDs(c config.Config) []string {
 }
 
 func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) (int, int) {
+	taskID := "cache-videos"
+	if force {
+		taskID = "cache-videos-force"
+	}
 	a.videoMu.Lock()
 	if a.videoTask {
 		a.videoMu.Unlock()
@@ -1532,19 +1666,25 @@ func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) 
 		a.videoMu.Unlock()
 	}()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		a.taskFinish(taskID, "failed", "", "ffmpeg is not installed on this server")
 		return 0, 0
 	}
 	dir := videoCacheDir(c)
 	_ = os.MkdirAll(dir, 0700)
 	maxBytes := videoCacheMaxBytes()
-	checked, updated := 0, 0
-	for _, id := range a.collectLibraryVideoIDs(c) {
+	ids := a.collectLibraryVideoIDs(c)
+	a.taskStart(taskID, "running", len(ids), fmt.Sprintf("Scanning %d library videos (dir: %s, cap: %d GB)...", len(ids), dir, maxBytes/(1024*1024*1024)))
+	checked, updated, skipped, failed := 0, 0, 0, 0
+	for _, id := range ids {
 		select {
 		case <-ctx.Done():
+			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d cached).", checked, len(ids), updated), "")
 			return checked, updated
 		default:
 		}
-		if !force && videoCacheTotalBytes(dir) >= maxBytes {
+		used := videoCacheTotalBytes(dir)
+		if !force && used >= maxBytes {
+			a.taskFinish(taskID, "complete", fmt.Sprintf("Stopped at cache cap (%d MB / %d MB). %d cached, %d skipped.", used/(1024*1024), maxBytes/(1024*1024), updated, skipped), "")
 			return checked, updated
 		}
 		checked++
@@ -1555,18 +1695,30 @@ func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) 
 						a.recordVideoCacheEntry(c, id, fi.Size(), "1080p")
 					}
 				}
+				skipped++
+				a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("Skipped %s (already cached)", id), "")
 				continue
 			}
 		}
+		a.taskUpdate(taskID, checked-1, len(ids), fmt.Sprintf("Caching 1080p %s (%d/%d)...", id, checked, len(ids)), fmt.Sprintf("Caching 1080p %s...", id))
 		started := time.Now()
-		_, _, err := a.ensureCachedVideo1080p(ctx, c, id, force)
+		dst, _, err := a.ensureCachedVideo1080p(ctx, c, id, force)
 		if err != nil {
+			failed++
+			a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("Failed %s", id), fmt.Sprintf("FAIL %s: %s", id, err.Error()))
 			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 502, DurationMs: time.Since(started).Milliseconds(), Error: err.Error()})
 			continue
 		}
+		var szMB float64
+		if fi, err := os.Stat(dst); err == nil {
+			szMB = float64(fi.Size()) / (1024 * 1024)
+		}
 		updated++
+		a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("Cached %s (%.1f MB)", id, szMB), fmt.Sprintf("OK %s (%.1f MB, %dms)", id, szMB, time.Since(started).Milliseconds()))
 		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 200, Cached: false, DurationMs: time.Since(started).Milliseconds()})
 	}
+	usedMB := videoCacheTotalBytes(dir) / (1024 * 1024)
+	a.taskFinish(taskID, "complete", fmt.Sprintf("Done: %d cached, %d skipped, %d failed · Disk: %d MB / %d MB.", updated, skipped, failed, usedMB, maxBytes/(1024*1024)), "")
 	return checked, updated
 }
 

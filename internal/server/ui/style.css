@@ -827,3 +827,53 @@ body.details-open #message { margin: 12px 24px 0; }
   border-radius: 4px;
   padding: 4px 8px;
 }
+
+/* Task Progress Bars & Mini Logs */
+.tasks-table .task-main-row td { border-bottom: 0; padding-bottom: 6px; }
+.tasks-table .task-detail-row td { padding: 4px 14px 14px; background: rgba(13, 18, 28, 0.55); }
+.tasks-table .task-detail-row:hover { background: rgba(13, 18, 28, 0.55); }
+.task-status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.task-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.task-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--ps-blue);
+  transition: width 0.35s ease;
+}
+.task-bar-fill.done { background: var(--success); }
+.task-bar-fill.failed { background: var(--danger); }
+.task-bar-fill.running {
+  background: linear-gradient(90deg, #0070D1 0%, #38b6ff 50%, #0070D1 100%);
+  background-size: 200% 100%;
+  animation: taskShimmer 1.6s linear infinite;
+}
+@keyframes taskShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: 0% 0; }
+}
+.task-mini-log {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 108px;
+  overflow: auto;
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: #0a0f18;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: #cbd5e1;
+}
