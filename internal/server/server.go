@@ -1289,7 +1289,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self'; media-src 'self' https: http:; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
 	if r.Method == "HEAD" {
 		w.WriteHeader(200)
 		return
@@ -1309,7 +1309,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
   .hint { font-size: 13px; color: rgba(255,255,255,0.88); }
   .stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; min-height: 0; }
   video { width: 100%%; height: 100%%; object-fit: contain; background: #000; outline: none; }
-  .status { position: absolute; left: 50%%; top: 50%%; transform: translate(-50%%, -50%%); padding: 14px 24px; border-radius: 10px; background: rgba(13,20,34,0.92); border: 1px solid #0070D1; font-size: 15px; display: none; text-align: center; }
+  .status { position: absolute; left: 50%%; top: 50%%; transform: translate(-50%%, -50%%); padding: 14px 24px; border-radius: 10px; background: rgba(13,20,34,0.94); border: 1px solid #0070D1; font-size: 16px; display: none; text-align: center; max-width: 85%%; }
   .status.show { display: block; }
   .controls { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; background: #0d1320; border-top: 1px solid #243044; flex-shrink: 0; }
   .btn { background: #1a2438; color: #fff; border: 1px solid #30425f; border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
@@ -1320,11 +1320,11 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 <div class="wrap">
   <header class="bar">
     <div class="brand">Playarr Player</div>
-    <div class="hint">O / Close to return to Playarr</div>
+    <div class="hint">Close browser (O) to return to Playarr</div>
   </header>
   <main class="stage">
-    <video id="v" src="/video/play/%s.mp4" controls autoplay playsinline preload="auto"></video>
-    <div id="st" class="status show">Loading stream from Playarr…</div>
+    <video id="v" controls playsinline preload="auto"></video>
+    <div id="st" class="status show">Preparing stream from Playarr (first load may take ~15s)…</div>
   </main>
   <div class="controls">
     <button class="btn" id="b-back" type="button">⏪ -10s</button>
@@ -1336,25 +1336,56 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 </div>
 <script>
 (function() {
+  var id = '%s';
   var v = document.getElementById('v'), st = document.getElementById('st');
   function show(msg) { st.textContent = msg; st.className = 'status show'; }
   function hide() { st.className = 'status'; }
+  function tryPlay() {
+    try {
+      var p = v.play();
+      if (p && typeof p.catch === 'function') p.catch(function(){});
+    } catch(e) {}
+  }
   v.addEventListener('playing', hide);
-  v.addEventListener('canplay', function() { hide(); v.play && v.play().catch(function(){}); });
+  v.addEventListener('canplay', function() { hide(); tryPlay(); });
   v.addEventListener('waiting', function() { show('Buffering…'); });
-  v.addEventListener('error', function() { show('Could not load video stream. Check server Video Logs.'); });
+  v.addEventListener('error', function() {
+    var code = v.error ? v.error.code : 0;
+    show('Video error (code ' + code + '). Press Play or check Video Logs.');
+  });
+  function startStream() {
+    v.src = '/video/play/' + id + '.mp4';
+    v.load();
+    tryPlay();
+  }
+  // Pre-warm yt-dlp URL cache using XHR (works on older PS4 WebKit) before attaching <video>.
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', '/video/stream?id=' + encodeURIComponent(id), true);
+  xhr.timeout = 45000;
+  xhr.onreadystatechange = function() {
+    if (xhr.readyState !== 4) return;
+    if (xhr.status >= 200 && xhr.status < 300) {
+      show('Starting video playback…');
+      startStream();
+    } else {
+      show('Could not resolve video stream (HTTP ' + xhr.status + '). Check server Video Logs.');
+    }
+  };
+  xhr.onerror = function() { show('Network error reaching Playarr server.'); };
+  xhr.ontimeout = function() { show('Timed out resolving video stream.'); };
+  xhr.send();
   document.getElementById('b-back').onclick = function() { try { v.currentTime = Math.max(0, v.currentTime - 10); } catch(e){} };
   document.getElementById('b-fwd').onclick = function() { try { v.currentTime = v.currentTime + 10; } catch(e){} };
-  document.getElementById('b-play').onclick = function() { if (v.paused) v.play(); else v.pause(); };
+  document.getElementById('b-play').onclick = function() { if (v.paused) tryPlay(); else v.pause(); };
   document.getElementById('b-mute').onclick = function() { v.muted = !v.muted; this.textContent = v.muted ? '🔇 Unmute' : '🔊 Mute'; };
   document.getElementById('b-fs').onclick = function() {
     var fn = v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen;
     if (fn) try { fn.call(v); } catch(e){}
   };
   document.addEventListener('keydown', function(e) {
-    if (e.key === ' ' || e.keyCode === 32) { e.preventDefault(); if (v.paused) v.play(); else v.pause(); }
-    else if (e.key === 'ArrowLeft' || e.keyCode === 37) { v.currentTime = Math.max(0, v.currentTime - 10); }
-    else if (e.key === 'ArrowRight' || e.keyCode === 39) { v.currentTime = v.currentTime + 10; }
+    if (e.key === ' ' || e.keyCode === 32) { e.preventDefault(); if (v.paused) tryPlay(); else v.pause(); }
+    else if (e.key === 'ArrowLeft' || e.keyCode === 37) { try { v.currentTime = Math.max(0, v.currentTime - 10); } catch(ex){} }
+    else if (e.key === 'ArrowRight' || e.keyCode === 39) { try { v.currentTime = v.currentTime + 10; } catch(ex){} }
     else if (e.key === 'm' || e.key === 'M') { v.muted = !v.muted; }
   });
 })();
