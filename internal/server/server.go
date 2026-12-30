@@ -1207,7 +1207,7 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
+	cmd := exec.CommandContext(ctx, bin, "--js-runtimes", "node", "--no-warnings", "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
