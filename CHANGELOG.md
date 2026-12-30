@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.2.17
+
+- Fix Go formatting (`gofmt`) in `internal/server/server.go` so `make check` passes cleanly in CI.
+
+## 0.2.16
+
+- Bundle the standalone multi-arch `yt-dlp` binary (`amd64` / `arm64`) in the Docker image without emulation.
+- Add public `GET /video/stream?id=<youtube_id>[&redirect=1]` endpoint with strict ID validation and 15s timeout to resolve direct H.264 MP4 streams for in-app PS4 playback via `libSceAvPlayer`.
+
+## 0.2.15
+
+- Update branding across title, sidebar footer and page footer to `Playarr v0.2.15`.
+
+## 0.2.14
+
+- Move settings save button into a sticky `*arr`-style top toolbar directly under the PS4-blue banner.
+- Ensure browser `UI Settings` (language, theme, default view, density, date format) save reliably and apply translations immediately.
+
+## 0.2.13
+
+- Replace stacked inline YouTube iframes with a uniform 16:9 video card grid featuring thumbnails, centered Play button overlay, and automatic type badges (`Trailer`, `Launch Trailer`, `Gameplay`, `Walkthrough`, `Teaser`, `Review`, `Video`).
+- Open videos in a modal player with Previous/Next (`← / →`) cycling, keyboard arrow support, and hover tooltips showing the next/previous video type and title.
+
+## 0.2.12
+
+- Add an `*arr`-style scheduled/manual artwork cache task (`GET /api/v1/tasks`, `POST /api/v1/tasks/cache-images`).
+- Run automatically every hour in `Missing Only` mode (never overwriting already-valid images); manual `Replace All` mode refreshes every cover.
+
+## 0.2.11
+
+- Rebuild Game Details as a dedicated full-width Sonarr-style page with action toolbar (`Back`, `Refresh & Scan`, `Manage Updates`, `Manage DLC`, `Delete` with confirmation), full-width backdrop banner, cover poster, info chips (size, version, min FW, region, languages, HDD path), and quick links (`How to Play`, `Walkthrough`, `Cheats`, `IGDB`).
+- Rename `Categories` to `Genres` (merging `genres` and `themes` into canonical slugs like `open-world`).
+- Add clickable taxonomy filter tags for `Developers`, `Publishers`, `Genres`, and `Game Modes`.
+- Add the `Tags & Filters` management page under `Games` to rename canonical slug labels globally or add manual custom tags.
+- Add screenshot gallery with fullscreen lightbox and EN/RO multi-language support (`lang/en.json`, `lang/ro.json`) selectable from Settings.
+
+## 0.2.10
+
+- Update `SOURCE_MAP.md` to include `internal/server/ui/playarr-icon.png` so CI checks pass.
+
 ## 0.2.9
 
 - Replace the sidebar brand symbol with the Playarr PNG icon and a rotating rainbow border.

@@ -1,8 +1,21 @@
-# PS4 Games Server
+# Playarr (PS4 Games Server)
 
-[![Native checks](https://github.com/e1z0/PS4-Games-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/e1z0/PS4-Games-Server/actions/workflows/ci.yml)
+[![Native checks](https://github.com/matrixn/PS4-Games-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/matrixn/PS4-Games-Server/actions/workflows/ci.yml)
 
-Keep your PS4 `.pkg` files on a PC or NAS and browse them from your PS4. **PS4 Games Server is designed especially for [PS4 Games Installer](https://github.com/e1z0/PS4-Games-Installer)**: it creates the game catalog and serves the packages, covers, descriptions and screenshots that the installer displays. FPKGi-compatible clients can use its feeds too.
+Keep your PS4 `.pkg` files on a PC or NAS and browse them from your PS4. **Playarr** is a Sonarr/Radarr-inspired fork of PS4 Games Server designed especially for **Playarr (PS4 Games Installer)**: it creates the game catalog and serves the packages, covers, descriptions, screenshots, and video streams that the console client displays. FPKGi-compatible clients can use its feeds too.
+
+## What's New in Playarr (Added Since Fork `v0.2.1`)
+
+- **Sonarr/Radarr-style Playarr UI**: PS4-blue top banner, global search, rotating rainbow-bordered Playarr icon, dedicated left sidebar (`MEDIA`, `SETTINGS`, `SYSTEM`), and green live scan indicator dot beside `Games`.
+- **Dedicated Library & View Modes**: clean `Games` page defaulting to base games, with `Posters` (status bar + size), dense `Table`, and `Overview` modes, plus live sorting and filtering (`Genres`, `Developers`, `Publishers`, `Game Modes`, `Type`, `Status`).
+- **Full-Width Inline Game Details**: Sonarr-style hero banner with backdrop, overlapping cover poster, `Refresh & Scan`, `Manage Updates`, `Manage DLC`, `Delete` (with confirmation), quick links (`How to Play`, `Walkthrough`, `Cheats`, `IGDB`), info chips (size, version, min FW, region, languages, HDD path), and inline `Updates` / `DLC` tables.
+- **Canonical Tags & Filters Manager**: unified `Genres` (`genres` + `themes`) with canonical slugs (e.g. `open-world`), clickable filter tags everywhere, and a dedicated `Tags & Filters` page to rename slugs globally or add custom tags.
+- **Media Gallery & Video Player Modal**: screenshot gallery with fullscreen lightbox + 16:9 YouTube video cards with automatic type badges (`Trailer`, `Gameplay`, `Walkthrough`, etc.) and a cycling modal player with Previous/Next tooltips and keyboard navigation.
+- **Organized `*arr`-Style Settings & System**: dedicated pages for `Folders`, `Scanning`, `Metadata`, `General` (with sticky top `Save Changes` toolbar, Security password confirmation & UI preferences), `Status`, `Tasks`, and `Logs` (with level filtering, download & weekly prune).
+- **Multi-Language Support (EN / RO)**: built-in English and Romanian translations (`lang/en.json`, `lang/ro.json`), switchable live from `Settings → General → UI Language`.
+- **Scheduled Artwork Cache Task**: hourly background task that caches missing artwork only (never overwriting valid files), plus manual `Missing Only` / `Replace All` execution from `System → Tasks`.
+- **`yt-dlp` Video Stream Proxy**: standalone multi-arch `yt-dlp` bundled in Docker + `GET /video/stream?id=<youtube_id>&redirect=1` endpoint for direct H.264 MP4 streaming to PS4 (`libSceAvPlayer`).
+- **Leaner CI**: removed flaky `macos-latest` runner; publishes multi-arch `amd64`/`arm64` Docker images to `ghcr.io/matrixn/ps4-games-server:latest`.
 
 You can also browse the whole library in a web browser. The server runs as one executable on Windows, Linux or macOS, or in Docker on a NAS. No database or additional runtime is needed for the executable.
 
