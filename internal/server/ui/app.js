@@ -1,6 +1,82 @@
 // SPDX-License-Identifier: GPL-2.0-only
 'use strict';
 const content=document.querySelector('#content'),heading=document.querySelector('#heading'),message=document.querySelector('#message');let csrf='';let feedURLs={};let savedIGDBSecret=false;
+let uiLang=localStorage.getItem('ps4_ui_lang')||'en';
+let uiDict={};
+function t(key,fallback){return uiDict[key]||fallback||key}
+async function loadLang(){
+ try{const r=await fetch('/lang/'+encodeURIComponent(uiLang)+'.json');if(r.ok)uiDict=await r.json();}catch{}
+ translateChrome();
+}
+function translateChrome(){
+ const map={games:'nav.games',tags:'nav.tags',feeds:'nav.feeds',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs'};
+ for(const [nav,key] of Object.entries(map)){
+  const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
+  if(!a)continue;
+  const sp=a.querySelector('span');
+  if(sp)sp.textContent=t(key,sp.textContent);
+  else a.textContent=t(key,a.textContent);
+ }
+ const gs=document.querySelector('#global-search');
+ if(gs)gs.placeholder=t('search.placeholder',gs.placeholder);
+}
+function slugify(s){
+ return String(s||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+}
+function getTaxOverrides(){try{return JSON.parse(localStorage.getItem('ps4_taxonomy_overrides')||'{}')}catch{return {}}}
+function saveTaxOverrides(m){localStorage.setItem('ps4_taxonomy_overrides',JSON.stringify(m))}
+function getManualTags(){try{return JSON.parse(localStorage.getItem('ps4_manual_tags')||'[]')}catch{return []}}
+function saveManualTags(a){localStorage.setItem('ps4_manual_tags',JSON.stringify(a))}
+function tagLabel(slug,raw){
+ const ov=getTaxOverrides();
+ if(ov[slug])return ov[slug];
+ if(uiDict['taxonomy.'+slug])return uiDict['taxonomy.'+slug];
+ return raw||slug.replace(/-/g,' ').replace(/\b\w/g,ch=>ch.toUpperCase());
+}
+function gameGenres(g){
+ const m=g.igdb||{},set=new Map();
+ for(const v of [...(m.genres||[]),...(m.themes||[])]){const s=slugify(v);if(s&&!set.has(s))set.set(s,v)}
+ return [...set.entries()];
+}
+function gameReleaseYear(g){
+ const src=g.igdb?.release_date||g.release||'';
+ const m=String(src).match(/(19|20)\d{2}/);
+ return m?m[0]:'';
+}
+function gameLanguages(g){
+ const m=g.igdb||{};
+ const raw=m.languages||g.languages||m.audio_languages||[];
+ if(Array.isArray(raw)&&raw.length)return raw.join(', ');
+ if(typeof raw==='string'&&raw.trim())return raw.trim();
+ return '';
+}
+function gameLocation(g){
+ if(g.relative&&g.mapping)return `/${g.mapping}/${g.relative}`;
+ try{const u=new URL(g.package_url);if(u.pathname.startsWith('/pkg/'))return decodeURIComponent(u.pathname.slice(4));}catch{}
+ return g.package_url||'';
+}
+function buildTaxonomy(all){
+ const db=new Map();
+ const add=(group,raw)=>{
+  const slug=slugify(raw);if(!slug)return;
+  const key=group+':'+slug;
+  const cur=db.get(key)||{group,slug,raw:String(raw),count:0};
+  cur.count++;db.set(key,cur);
+ };
+ for(const g of all){
+  if(g.package_type!=='game')continue;
+  const m=g.igdb||{};
+  for(const [,raw] of gameGenres(g))add('genres',raw);
+  for(const raw of (m.developers||[]))add('developers',raw);
+  for(const raw of (m.publishers||[]))add('publishers',raw);
+  for(const raw of (m.game_modes||[]))add('game_modes',raw);
+ }
+ for(const mt of getManualTags()){
+  const key=mt.group+':'+mt.slug;
+  if(!db.has(key))db.set(key,{group:mt.group,slug:mt.slug,raw:mt.label||mt.slug,count:0,manual:true});
+ }
+ return [...db.values()].sort((a,b)=>a.group.localeCompare(b.group)||b.count-a.count||a.slug.localeCompare(b.slug));
+}
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n};
 function notify(text,error=false){message.textContent=text;message.className=error?'error':'success'}
 let pendingRequests=0,requestTimer;
@@ -106,41 +182,134 @@ function appendVideos(panel,videos){
  }
  if(seen.size){section.prepend(el('h3','Videos'));panel.append(section)}
 }
-function showDetails(game,allPackages=[],targetContainer=null,onBack=null){
+function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilterTag=null){
  const panel=targetContainer||document.querySelector('#detail-content');
+ const isInline=Boolean(targetContainer);
+ if(isInline)document.body.classList.add('details-open');
  const metadata=game.igdb||{};
- const hero=el('div',undefined,'hero-header');
- const cover=el('img',undefined,'hero-cover');
- cover.src=safeURL(game.cover_url)||'/fallback.svg';cover.alt=game.name;cover.onerror=()=>{cover.onerror=null;cover.src='/fallback.svg'};
- const info=el('div',undefined,'hero-info');
- info.append(el('h2',game.name));
- const pills=el('div',undefined,'tag-pills');
- const addPill=(txt,accent=false)=>{if(!txt)return;const p=el('span',txt,accent?'tag-pill accent':'tag-pill');pills.append(p)};
- addPill(game.title_id||'Homebrew',true);
- addPill((game.package_type||'unknown').toUpperCase(),true);
- if(game.version)addPill(`v${game.version}`);
- if(game.size)addPill(formatSize(game.size));
- if(game.min_fw)addPill(`Min FW ${game.min_fw}`);
- if(game.category)addPill(game.category);
- for(const g of (metadata.genres||[]).slice(0,3))addPill(g);
- const actRow=el('div',undefined,'row');
- if(onBack)actRow.append(button('← Back to Games',onBack));
- actRow.append(button('Copy package URL',()=>copy(game.package_url),'primary'));
- info.append(pills,actRow);
- hero.append(cover,info);
+ const wrap=el('div',undefined,'details-page');
 
- const body=el('div',undefined,'hero-body');
- if(metadata.summary)body.append(el('h3','Overview'),el('p',metadata.summary));
- if(metadata.storyline)body.append(el('p',metadata.storyline));
- for(const key of ['developers','publishers','themes','game_modes'])if(metadata[key]?.length)body.append(el('p',`${key.replaceAll('_',' ')}: ${metadata[key].join(', ')}`));
+ // Action Bar (Sonarr-style: Back, Refresh & Scan, Manage Updates, Manage DLC, Delete)
+ if(isInline){
+  const bar=el('div',undefined,'details-actionbar');
+  if(onBack)bar.append(button(t('details.back','← Back to Games'),()=>{document.body.classList.remove('details-open');onBack()},'back-btn'));
+  bar.append(button('⟳ '+t('details.refresh_scan','Refresh & Scan'),async()=>{
+   await api('scan','POST',{force:false});
+   notify('Scan started to refresh game metadata.');
+  }));
+  bar.append(button('↓ '+t('details.manage_updates','Manage Updates'),()=>{
+   const elu=document.querySelector('#updates-section');if(elu)elu.scrollIntoView({behavior:'smooth'});
+  }));
+  bar.append(button('+ '+t('details.manage_dlc','Manage DLC'),()=>{
+   const eld=document.querySelector('#dlc-section');if(eld)eld.scrollIntoView({behavior:'smooth'});
+  }));
+  bar.append(button('🗑 '+t('details.delete','Delete'),async()=>{
+   if(!confirm(t('details.delete_confirm','Remove this game and its metadata from the server? (Physical PKG files on disk are not deleted.)')))return;
+   await api('exclusions','PUT',{package_url:game.package_url,is_excluded:true});
+   game.is_excluded=true;
+   notify(t('details.deleted','Game removed from server library.'));
+   document.body.classList.remove('details-open');
+   if(onBack)onBack();
+  },'danger'));
+  wrap.append(bar);
+ }
 
- if(game.title_id&&allPackages.length){
-  const related=allPackages.filter(p=>p.title_id===game.title_id&&p.package_url!==game.package_url);
-  for(const [pkgType,title] of [['update','Updates'],['dlc','DLC']]){
-   const items=related.filter(p=>p.package_type===pkgType);
-   if(!items.length)continue;
-   const sec=el('div',undefined,'panel');
-   sec.append(el('h3',`${title} (${items.length})`));
+ // Full-width Hero Banner with Backdrop
+ const backdrop=safeURL(metadata.media?.backdrop||metadata.media?.screenshots?.[0]?.url||game.cover_url||'');
+ const hero=el('div',undefined,'sonarr-hero');
+ if(backdrop)hero.style.backgroundImage=`url("${backdrop.replace(/"/g,'')}")`;
+ const overlay=el('div',undefined,'sonarr-hero-overlay');
+ const poster=el('img',undefined,'sonarr-hero-poster');
+ poster.src=safeURL(game.cover_url)||'/fallback.svg';poster.alt=game.name;poster.onerror=()=>{poster.onerror=null;poster.src='/fallback.svg'};
+ const meta=el('div',undefined,'sonarr-hero-meta');
+ meta.append(el('h1',game.name));
+
+ const subline=el('div',undefined,'sonarr-subline');
+ const yr=gameReleaseYear(game);
+ if(Number(metadata.user_rating)>0){const rt=el('span',`♥ ${Math.round(metadata.user_rating)}%`,'sonarr-heart');subline.append(rt);}
+ if(yr)subline.append(el('span',yr));
+ subline.append(el('span',game.title_id||'Homebrew'));
+ if(game.content_id)subline.append(el('span',game.content_id,'muted'));
+ meta.append(subline);
+
+ // Links row: Source + How to Play + Walkthrough + Cheats
+ const qTitle=encodeURIComponent(game.name+' PS4');
+ const linksRow=el('div',undefined,'sonarr-links-row');
+ const mkLink=(label,href)=>{const a=el('a',label,'link-chip');a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a};
+ linksRow.append(mkLink('↗ '+t('details.how_to_play','How to Play'),`https://www.google.com/search?q=${qTitle}+how+to+play+guide`));
+ linksRow.append(mkLink('↗ '+t('details.walkthrough','Walkthrough'),`https://www.google.com/search?q=${qTitle}+walkthrough`));
+ linksRow.append(mkLink('↗ '+t('details.cheats','Cheats'),`https://www.google.com/search?q=${qTitle}+cheats+codes`));
+ if(metadata.url){const u=safeURL(metadata.url);if(u)linksRow.append(mkLink('↗ IGDB',u));}
+ linksRow.append(button(t('details.copy_url','Copy Package URL'),()=>copy(game.package_url),'primary'));
+ meta.append(linksRow);
+
+ // Info Chips (Size, Version, Min FW, Region, Languages, Updates/DLC)
+ const related=(game.title_id&&allPackages.length)?allPackages.filter(p=>p.title_id===game.title_id&&p.package_url!==game.package_url):[];
+ const updItems=related.filter(p=>p.package_type==='update');
+ const dlcItems=related.filter(p=>p.package_type==='dlc');
+ const chips=el('div',undefined,'tag-pills');
+ const addChip=(txt,cls='info-chip')=>{if(txt)chips.append(el('span',txt,cls))};
+ addChip((game.package_type||'game').toUpperCase(),'info-chip green');
+ if(game.size)addChip(formatSize(game.size),'info-chip blue');
+ if(game.version)addChip(`v${game.version}`);
+ if(game.min_fw)addChip(`Min FW ${game.min_fw}`);
+ if(game.region)addChip(`${t('details.region','Region')}: ${game.region}`);
+ const langs=gameLanguages(game);
+ if(langs)addChip(`${t('details.languages','Languages')}: ${langs}`);
+ if(updItems.length)addChip(`${updItems.length} ${t('details.updates','Updates')}`,'info-chip blue');
+ if(dlcItems.length)addChip(`${dlcItems.length} ${t('details.dlc','DLC')}`,'info-chip');
+ meta.append(chips);
+
+ // HDD Path
+ const loc=gameLocation(game);
+ if(loc)meta.append(el('div',`📁 ${loc}`,'hero-path'));
+ overlay.append(poster,meta);hero.append(overlay);wrap.append(hero);
+
+ // Body
+ const body=el('div',undefined,'details-body');
+ if(metadata.summary||metadata.storyline){
+  const ov=el('section');ov.append(el('div',t('details.overview','Overview'),'section-kicker'));
+  if(metadata.summary)ov.append(el('p',metadata.summary));
+  if(metadata.storyline)ov.append(el('p',metadata.storyline,'muted'));
+  body.append(ov);
+ }
+
+ // Clickable Taxonomy Cards (Developers, Publishers, Genres, Game Modes)
+ const taxGrid=el('section',undefined,'taxonomy-grid');
+ const makeTaxCard=(title,filterKey,rawList)=>{
+  if(!rawList||!rawList.length)return;
+  const card=el('div',undefined,'taxonomy-card');
+  card.append(el('h4',title));
+  const seen=new Set();
+  for(const raw of rawList){
+   const slug=slugify(raw);if(!slug||seen.has(slug))continue;seen.add(slug);
+   const btn=el('button',tagLabel(slug,raw),'tag-btn');btn.type='button';
+   btn.onclick=()=>{
+    if(isInline)document.body.classList.remove('details-open');
+    if(onFilterTag)onFilterTag(filterKey,slug);
+    else location.href=`/library?${filterKey}=${encodeURIComponent(slug)}`;
+   };
+   card.append(btn);
+  }
+  taxGrid.append(card);
+ };
+ makeTaxCard(t('details.genres','Genres'),'genre',gameGenres(game).map(([,r])=>r));
+ makeTaxCard(t('details.developers','Developers'),'developer',metadata.developers);
+ makeTaxCard(t('details.publishers','Publishers'),'publisher',metadata.publishers);
+ makeTaxCard(t('details.game_modes','Game Modes'),'mode',metadata.game_modes);
+ if(taxGrid.children.length)body.append(taxGrid);
+
+ // Updates & DLC sections
+ const makePkgSection=(id,title,items,emptyText)=>{
+  const sec=el('section',undefined,'accordion-card');sec.id=id;
+  const head=el('div',undefined,'accordion-head'),left=el('div',undefined,'accordion-head-left');
+  left.append(el('span',title),el('span',`${items.length}`,'badge'));
+  const totalBytes=items.reduce((s,i)=>s+(Number(i.size)||0),0);
+  head.append(left,el('span',totalBytes?formatSize(totalBytes):'—','muted'));
+  sec.append(head);
+  if(!items.length){
+   const p=el('p',emptyText,'muted');p.style.padding='14px 18px';p.style.margin='0';sec.append(p);
+  }else{
    const tbl=el('table',undefined,'sonarr-table');
    tbl.innerHTML='<thead><tr><th>Name</th><th>Version</th><th>Size</th><th>Action</th></tr></thead>';
    const tb=el('tbody');
@@ -150,17 +319,48 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null){
     const tdAct=el('td');tdAct.append(button('Copy URL',()=>copy(item.package_url),'icon-btn'));
     tr.append(tdAct);tb.append(tr);
    }
-   tbl.append(tb);sec.append(tbl);body.append(sec);
+   tbl.append(tb);sec.append(tbl);
   }
+  return sec;
+ };
+ body.append(makePkgSection('updates-section',t('details.updates','Updates'),updItems,t('details.no_updates','No updates available for this title.')));
+ body.append(makePkgSection('dlc-section',t('details.dlc','DLC'),dlcItems,t('details.no_dlc','No DLC available for this title.')));
+
+ // Media Gallery (Screenshots + Videos)
+ const shotsList=metadata.media?.screenshots||[];
+ const vidsList=metadata.videos||[];
+ if(shotsList.length||vidsList.length){
+  const gal=el('section');gal.append(el('div',t('details.gallery','Media Gallery'),'section-kicker'));
+  if(shotsList.length){
+   const gg=el('div',undefined,'gallery-grid');
+   for(const shot of shotsList){
+    const src=safeURL(shot.url);if(!src)continue;
+    const btn=el('button',undefined,'gallery-item');btn.type='button';
+    const img=el('img');img.src=src;img.loading='lazy';img.alt='Screenshot';
+    btn.append(img);
+    btn.onclick=()=>{
+     const d=el('dialog');d.className='hero-dialog';d.style.padding='12px';
+     const full=el('img');full.src=src;full.style.width='100%';full.style.display='block';
+     d.append(button('✕ Close',()=>{d.close();d.remove()}),full);
+     document.body.append(d);d.showModal();
+    };
+    gg.append(btn);
+   }
+   gal.append(gg);
+  }
+  if(vidsList.length){
+   const vw=el('div',undefined,'gallery-videos');
+   appendVideos(vw,vidsList);
+   gal.append(vw);
+  }
+  body.append(gal);
  }
- const shots=el('div',undefined,'shots');
- for(const shot of metadata.media?.screenshots||[]){const src=safeURL(shot.url);if(src){const img=el('img');img.src=src;img.loading='lazy';img.alt='Game screenshot';if(Number.isSafeInteger(shot.width)&&Number.isSafeInteger(shot.height)&&shot.width>0&&shot.height>0&&shot.width<=16384&&shot.height<=16384){img.width=shot.width;img.height=shot.height}shots.append(img)}}
- body.append(shots);appendVideos(body,metadata.videos);
- if(metadata.relationships){body.append(el('h3','Related games'));for(const [key,items] of Object.entries(metadata.relationships)){if(Array.isArray(items)&&items.length)body.append(el('p',`${key.replaceAll('_',' ')}: ${items.map(i=>i.name).join(', ')}`))}}
+
  const technical=el('details');technical.append(el('summary','All metadata'),el('pre',JSON.stringify(game,null,2)));
  body.append(technical);
- panel.replaceChildren(hero,body);
- if(!targetContainer)document.querySelector('#details').showModal();
+ wrap.append(body);
+ panel.replaceChildren(wrap);
+ if(!isInline)document.querySelector('#details').showModal();
 }
 document.querySelector('#close-details').onclick=()=>document.querySelector('#details').close();
 document.querySelector('#details').addEventListener('close',()=>document.querySelector('#detail-content').replaceChildren());
@@ -175,37 +375,79 @@ function formatSize(bytes){
 function setActiveNav(name){
  for(const a of document.querySelectorAll('.sidebar-nav a'))a.classList.toggle('active',a.dataset.nav===name);
 }
+function renderTagsManager(host,all){
+ host.replaceChildren();
+ const panel=el('div',undefined,'panel');
+ panel.append(el('h2',t('tags.title','Tags & Filters')),el('p',t('tags.subtitle','Manage canonical slugs and display names. Renaming a tag updates it across the entire interface.'),'muted'));
+ const addRow=el('div',undefined,'row');addRow.style.marginBottom='16px';
+ const gSel=el('select');for(const [v,l] of [['genres',t('details.genres','Genres')],['developers',t('details.developers','Developers')],['publishers',t('details.publishers','Publishers')],['game_modes',t('details.game_modes','Game Modes')]]){const o=el('option',l);o.value=v;gSel.append(o)}
+ const nIn=el('input');nIn.placeholder='New tag name (e.g. Open World)';
+ addRow.append(gSel,nIn,button(t('tags.add','Add Tag'),()=>{
+  const raw=nIn.value.trim(),slug=slugify(raw);if(!slug)return;
+  const arr=getManualTags();arr.push({group:gSel.value,slug,label:raw});saveManualTags(arr);
+  const ov=getTaxOverrides();ov[slug]=raw;saveTaxOverrides(ov);
+  notify(t('tags.saved','Tag display name updated.'));renderTagsManager(host,all);
+ },'primary'));
+ panel.append(addRow);
+
+ const list=buildTaxonomy(all);
+ for(const item of list){
+  const row=el('div',undefined,'tags-manager-row');
+  row.append(el('span',item.group,'badge'),el('span',item.slug,'tags-slug'));
+  const inp=el('input');inp.value=tagLabel(item.slug,item.raw);
+  row.append(inp,el('span',`${item.count}`,'muted'),button(t('tags.save','Save'),()=>{
+   const ov=getTaxOverrides();ov[item.slug]=inp.value.trim()||item.raw;saveTaxOverrides(ov);
+   notify(t('tags.saved','Tag display name updated.'));
+  },'primary'));
+  panel.append(row);
+ }
+ host.append(panel);
+}
 async function library(){
  const params=new URLSearchParams(location.search);
  const initialType=params.get('type')||'';
  const initialView=params.get('view')||'';
- setActiveNav(initialView==='feeds'?'feeds':initialType==='update'?'updates':initialType==='dlc'?'dlc':'games');
- heading.textContent=initialView==='feeds'?'Game Feeds':initialType==='update'?'Updates':initialType==='dlc'?'DLC':'Games';
+ setActiveNav(initialView==='feeds'?'feeds':initialView==='tags'?'tags':'games');
+ heading.textContent=initialView==='feeds'?t('nav.feeds','Feeds'):initialView==='tags'?t('tags.title','Tags & Filters'):t('nav.games','Games');
+ document.body.classList.remove('details-open');
  document.body.classList.add('library');let cats=await api('library');feedURLs=await api('feeds');const all=[];let signedIn=false;
  async function checkSession(){try{const response=await fetch('/api/v1/auth/session');if(!response.ok){signedIn=false;return}const session=await response.json();signedIn=!session.setup;if(signedIn)csrf=session.csrf}catch{signedIn=false}finally{document.querySelector('#logout').hidden=!signedIn}}
  await checkSession();
  function unpack(){all.length=0;for(const [category,cat]of Object.entries(cats))for(const [url,g]of Object.entries(cat.DATA||{}))all.push({...g,category,package_url:url})}unpack();
  const scan=scanProgress();scan.box.hidden=true;content.append(scan.box);
 
+ if(initialView==='tags'){renderTagsManager(content,all);return;}
  const feeds=feedList(cats);
  if(initialView==='feeds'){
   const info=el('div',undefined,'panel');
-  info.append(el('h2','PS4 Client Feed Endpoints'),el('p','Add these JSON feed URLs in PS4 Games Installer on your console. Each category exposes its own feed.', 'muted'));
+  info.append(el('h2','PS4 Client Feed Endpoints'),el('p','Add these JSON feed URLs in PS4 Games Installer on your console. Each category exposes its own feed.','muted'));
   content.append(info,feeds);
   return;
  }
+
+ const tax=buildTaxonomy(all);
  const tools=el('div',undefined,'sonarr-toolbar');
  const searchWrap=el('div',undefined,'search-box');
- searchWrap.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
- const search=el('input');search.placeholder='Search games, Title IDs, Content IDs…';search.setAttribute('aria-label','Search library');
+ const search=el('input');search.placeholder=t('search.placeholder','Search games, Title IDs, Content IDs…');search.setAttribute('aria-label','Search library');
  searchWrap.append(search);
 
  const sort=el('select');sort.setAttribute('aria-label','Sort packages');
- for(const [val,lbl] of [['name-asc','Sort: Name (A–Z)'],['name-desc','Sort: Name (Z–A)'],['size-desc','Sort: Size (Largest)'],['size-asc','Sort: Size (Smallest)'],['ver-desc','Sort: Version'],['id-asc','Sort: Title ID'],['cat-asc','Sort: Category']]){
+ for(const [val,lbl] of [['name-asc',t('sort.name_asc','Sort: Name (A–Z)')],['name-desc',t('sort.name_desc','Sort: Name (Z–A)')],['size-desc',t('sort.size_desc','Sort: Size (Largest)')],['size-asc',t('sort.size_asc','Sort: Size (Smallest)')],['year-desc',t('sort.year_desc','Sort: Release Year')],['ver-desc',t('sort.ver_desc','Sort: Version')],['id-asc',t('sort.id_asc','Sort: Title ID')]]){
   const o=el('option',lbl);o.value=val;sort.append(o);
  }
- const category=el('select'),type=el('select'),statusFilter=el('select');
- for(const [select,values,label]of [[category,Object.keys(cats).sort(),'All categories'],[type,['game','update','dlc','unknown'],'All types'],[statusFilter,['favorites','excluded','visible'],'All statuses']]){
+ const fillSel=(sel,group,allLabel,initialVal)=>{
+  sel.replaceChildren();const def=el('option',allLabel);def.value='';sel.append(def);
+  for(const item of tax.filter(x=>x.group===group)){
+   const o=el('option',`${tagLabel(item.slug,item.raw)} (${item.count})`);o.value=item.slug;sel.append(o);
+  }
+  if(initialVal)sel.value=initialVal;
+ };
+ const genreSel=el('select'),devSel=el('select'),pubSel=el('select'),modeSel=el('select'),type=el('select'),statusFilter=el('select');
+ fillSel(genreSel,'genres',t('filter.all_genres','All Genres'),params.get('genre')||'');
+ fillSel(devSel,'developers',t('filter.all_developers','All Developers'),params.get('developer')||'');
+ fillSel(pubSel,'publishers',t('filter.all_publishers','All Publishers'),params.get('publisher')||'');
+ fillSel(modeSel,'game_modes',t('filter.all_modes','All Game Modes'),params.get('mode')||'');
+ for(const [select,values,label]of [[type,['game','update','dlc','unknown'],t('filter.all_types','All Types')],[statusFilter,['favorites','excluded','visible'],t('filter.all_statuses','All Statuses')]]){
   select.setAttribute('aria-label',label);const o=el('option',label);o.value='';select.append(o);
   for(const v of values){const option=el('option',v);option.value=v;select.append(option)}
  }
@@ -220,22 +462,30 @@ async function library(){
  const viewSwitch=el('div',undefined,'view-switch');viewSwitch.setAttribute('role','group');viewSwitch.setAttribute('aria-label','View mode');
  const viewBtns={};
  for(const [mode,lbl,svg] of [
-  ['posters','Posters','<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>'],
-  ['table','Table','<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>'],
-  ['overview','Overview','<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/></svg>']
+  ['posters',t('view.posters','Posters'),'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>'],
+  ['table',t('view.table','Table'),'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/></svg>'],
+  ['overview',t('view.overview','Overview'),'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/></svg>']
  ]){
   const b=el('button');b.type='button';b.innerHTML=`${svg}<span>${lbl}</span>`;
   b.classList.toggle('active',viewMode===mode);
   b.onclick=()=>{viewMode=mode;localStorage.setItem('ps4_view_mode',mode);for(const [m,btn] of Object.entries(viewBtns))btn.classList.toggle('active',m===mode);draw()};
   viewBtns[mode]=b;viewSwitch.append(b);
  }
- tools.append(searchWrap,sort,category,type,statusFilter,viewSwitch);
-
- const statsBar=el('div',undefined,'stats-bar'),count=el('span'),pills=el('div',undefined,'stats-pills');
- statsBar.append(count,pills);
+ tools.append(sort,genreSel,devSel,pubSel,modeSel,type,statusFilter,viewSwitch);
  const viewHost=el('div');
  content.append(tools,viewHost);
 
+ function openGame(g){
+  tools.hidden=true;
+  showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent=t('nav.games','Games');draw()},(k,slug)=>{
+   tools.hidden=false;heading.textContent=t('nav.games','Games');
+   genreSel.value=k==='genre'?slug:'';
+   devSel.value=k==='developer'?slug:'';
+   pubSel.value=k==='publisher'?slug:'';
+   modeSel.value=k==='mode'?slug:'';
+   draw();
+  });
+ }
  async function toggleFav(g,onDone){
   try{const result=await api('favorites','PUT',{package_url:g.package_url,is_favorite:!g.is_favorite});g.is_favorite=result.is_favorite;cats[g.category].DATA[g.package_url].is_favorite=g.is_favorite;onDone()}
   catch(error){await checkSession();if(!signedIn)draw();throw error}
@@ -249,11 +499,14 @@ async function library(){
   viewHost.replaceChildren();
   const q=search.value.toLowerCase();
   const list=all.filter(g=>{
-   if(category.value&&g.category!==category.value)return false;
    if(type.value&&g.package_type!==type.value)return false;
    if(statusFilter.value==='favorites'&&!g.is_favorite)return false;
    if(statusFilter.value==='excluded'&&!g.is_excluded)return false;
    if(statusFilter.value==='visible'&&g.is_excluded)return false;
+   if(genreSel.value&&!gameGenres(g).some(([s])=>s===genreSel.value))return false;
+   if(devSel.value&&!(g.igdb?.developers||[]).some(d=>slugify(d)===devSel.value))return false;
+   if(pubSel.value&&!(g.igdb?.publishers||[]).some(p=>slugify(p)===pubSel.value))return false;
+   if(modeSel.value&&!(g.igdb?.game_modes||[]).some(m=>slugify(m)===modeSel.value))return false;
    return `${g.name} ${g.title_id} ${g.content_id}`.toLowerCase().includes(q);
   });
   list.sort((a,b)=>{
@@ -261,47 +514,39 @@ async function library(){
     case 'name-desc':return (b.name||'').localeCompare(a.name||'');
     case 'size-desc':return (Number(b.size)||0)-(Number(a.size)||0);
     case 'size-asc':return (Number(a.size)||0)-(Number(b.size)||0);
+    case 'year-desc':return gameReleaseYear(b).localeCompare(gameReleaseYear(a));
     case 'ver-desc':return (b.version||'').localeCompare(a.version||'');
     case 'id-asc':return (a.title_id||'').localeCompare(b.title_id||'');
-    case 'cat-asc':return (a.category||'').localeCompare(b.category||'')||(a.name||'').localeCompare(b.name||'');
     default:return (a.name||'').localeCompare(b.name||'');
    }
   });
-
-  const totalBytes=list.reduce((s,g)=>s+(Number(g.size)||0),0);
-  const favCount=list.filter(g=>g.is_favorite).length;
-  count.textContent=`Showing ${list.length} of ${all.length} packages`;
-  pills.replaceChildren();
-  for(const [lbl,val] of [['Total Size',formatSize(totalBytes)],['Favorites',favCount]]){
-   const p=el('span',undefined,'stat-pill');p.innerHTML=`${lbl}: <strong>${val}</strong>`;pills.append(p);
-  }
-
   if(!all.length){
-   const empty=el('div',undefined,'empty');empty.append(el('h3','No packages published yet'),el('p','If a scan is running, its progress appears above. Otherwise, add your package folder and start a scan in Administration.'));
-   const link=el('a','Open Administration');link.href='/admin';empty.append(link);viewHost.append(empty);return;
+   const empty=el('div',undefined,'empty');empty.append(el('h3','No packages published yet'),el('p','Add your package folder and start a scan in Settings > Folders.'));
+   const link=el('a','Open Folders');link.href='/admin?tab=folders';empty.append(link);viewHost.append(empty);return;
   }
   if(!list.length){viewHost.append(el('p','No matches. Try another search or clear the filters.','empty'));return;}
 
   if(viewMode==='table'){
    const wrap=el('div',undefined,'table-wrap'),tbl=el('table',undefined,'sonarr-table');
-   tbl.innerHTML='<thead><tr><th>Game</th><th>Title ID</th><th>Type</th><th>Version</th><th>Size</th><th>Category</th><th>Actions</th></tr></thead>';
+   tbl.innerHTML='<thead><tr><th>Game</th><th>Title ID</th><th>Year</th><th>Type</th><th>Version</th><th>Size</th><th>Actions</th></tr></thead>';
    const tb=el('tbody');
    for(const g of list){
     const tr=el('tr');
     const tdGame=el('td'),gameBox=el('div',undefined,'table-game'),img=el('img',undefined,'table-thumb');
     img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
-    const titleBtn=button(g.name,()=>showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent='Games';draw()}),'table-title');
+    const titleBtn=button(g.name,()=>openGame(g),'table-title');
     gameBox.append(img,titleBtn);tdGame.append(gameBox);
-    const tdId=el('td',g.title_id||'Homebrew'),tdType=el('td'),badge=el('span',g.package_type,'badge type-'+(g.package_type||'unknown'));tdType.append(badge);
-    const tdVer=el('td',g.version||'—'),tdSize=el('td',formatSize(g.size)),tdCat=el('td',g.category);
+    const tdType=el('td');tdType.append(el('span',g.package_type,'badge type-'+(g.package_type||'unknown')));
     const tdAct=el('td'),actBox=el('div',undefined,'table-actions');
     actBox.append(button('Copy URL',()=>copy(g.package_url),'icon-btn'));
     if(signedIn){
-     const fav=button(g.is_favorite?'★':'☆',async()=>toggleFav(g,draw),'icon-btn fav');fav.setAttribute('aria-pressed',String(Boolean(g.is_favorite)));fav.title='Toggle favorite';
-     const exc=button('⊘',async()=>toggleExc(g,draw),'icon-btn exc');exc.setAttribute('aria-pressed',String(Boolean(g.is_excluded)));exc.title='Toggle exclude';
+     const fav=button(g.is_favorite?'★':'☆',async()=>toggleFav(g,draw),'icon-btn fav');fav.setAttribute('aria-pressed',String(Boolean(g.is_favorite)));
+     const exc=button('⊘',async()=>toggleExc(g,draw),'icon-btn exc');exc.setAttribute('aria-pressed',String(Boolean(g.is_excluded)));
      actBox.append(fav,exc);
     }
-    tdAct.append(actBox);tr.append(tdGame,tdId,tdType,tdVer,tdSize,tdCat,tdAct);tb.append(tr);
+    tdAct.append(actBox);
+    tr.append(tdGame,el('td',g.title_id||'Homebrew'),el('td',gameReleaseYear(g)||'—'),tdType,el('td',g.version||'—'),el('td',formatSize(g.size)),tdAct);
+    tb.append(tr);
    }
    tbl.append(tb);wrap.append(tbl);viewHost.append(wrap);return;
   }
@@ -312,45 +557,41 @@ async function library(){
     const row=el('article',undefined,'overview-card'),img=el('img',undefined,'overview-cover');
     img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
     const body=el('div',undefined,'overview-body'),head=el('div',undefined,'overview-head');
-    head.append(el('span',g.package_type,'badge type-'+(g.package_type||'unknown')),el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · v${g.version||'—'} · ${formatSize(g.size)} · ${g.category}`));
-    const sum=el('p',g.igdb?.summary||'No description available.','overview-summary');
+    head.append(el('span',g.package_type,'badge type-'+(g.package_type||'unknown')),el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · ${gameReleaseYear(g)||''} · v${g.version||'—'} · ${formatSize(g.size)}`));
     const acts=el('div',undefined,'overview-actions');
-    acts.append(button('Details',()=>showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent='Games';draw()}),'primary'),button('Copy URL',()=>copy(g.package_url)));
-    if(signedIn){
-     const fav=button(g.is_favorite?'★ Favorited':'☆ Favorite',async()=>toggleFav(g,draw),'icon-btn fav');fav.setAttribute('aria-pressed',String(Boolean(g.is_favorite)));
-     const exc=button(g.is_excluded?'⊘ Excluded':'⊘ Exclude',async()=>toggleExc(g,draw),'icon-btn exc');exc.setAttribute('aria-pressed',String(Boolean(g.is_excluded)));
-     acts.append(fav,exc);
-    }
-    body.append(head,sum,acts);row.append(img,body);ov.append(row);
+    acts.append(button('Details',()=>openGame(g),'primary'),button('Copy URL',()=>copy(g.package_url)));
+    body.append(head,el('p',g.igdb?.summary||'No description available.','overview-summary'),acts);
+    row.append(img,body);ov.append(row);
    }
    viewHost.append(ov);return;
   }
 
   const grid=el('div',undefined,'grid');
   for(const g of list){
-   const card=button('',()=>showDetails(g,all,viewHost,()=>{tools.hidden=false;heading.textContent='Games';draw()}),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
+   const card=button('',()=>openGame(g),'card'),poster=el('div',undefined,'card-poster'),img=el('img');
    img.src=safeURL(g.cover_url)||'/fallback.svg';img.loading='lazy';img.alt=g.name;img.onerror=()=>{img.onerror=null;img.src='/fallback.svg'};
    poster.append(img);
    const strip=el('div',`${(g.package_type||'pkg').toUpperCase()} · ${formatSize(g.size)}`,`card-status-strip type-${g.package_type||'unknown'}`);
    const text=el('div',undefined,'card-body');
-   text.append(el('h3',g.name),el('small',`${g.title_id||'Homebrew'} · v${g.version||'—'}`,'card-sub'));
+   const yr=gameReleaseYear(g);
+   text.append(el('h3',g.name),el('small',`${g.title_id||'Homebrew'}${yr?' · '+yr:''} · v${g.version||'—'}`,'card-sub'));
    card.append(poster,strip,text);
    const item=el('article',undefined,'library-item');item.append(card);
    if(signedIn){
     const favorite=button('',async()=>toggleFav(g,paintFavorite),'favorite-toggle');
-    function paintFavorite(){favorite.textContent=g.is_favorite?'★':'☆';favorite.setAttribute('aria-pressed',String(Boolean(g.is_favorite)));favorite.setAttribute('aria-label',`${g.is_favorite?'Remove from':'Add to'} favorites: ${g.name}`);favorite.title=g.is_favorite?'Remove from favorites':'Add to favorites'}
+    function paintFavorite(){favorite.textContent=g.is_favorite?'★':'☆';favorite.setAttribute('aria-pressed',String(Boolean(g.is_favorite)))}
     paintFavorite();item.append(favorite);
     const exclude=button('',async()=>toggleExc(g,paintExcluded),'exclude-toggle');
-    function paintExcluded(){exclude.textContent='⊘';exclude.setAttribute('aria-pressed',String(Boolean(g.is_excluded)));exclude.setAttribute('aria-label',`${g.is_excluded?'Show in':'Exclude from'} clients: ${g.name}`);exclude.title=g.is_excluded?'Show in clients':'Exclude from clients (still visible here)'}
+    function paintExcluded(){exclude.textContent='⊘';exclude.setAttribute('aria-pressed',String(Boolean(g.is_excluded)))}
     paintExcluded();item.append(exclude);
    }
    grid.append(item);
   }
   viewHost.append(grid);
  }
- for(const i of [search,sort,category,type,statusFilter])i.addEventListener('input',draw);
+ for(const i of [search,sort,genreSel,devSel,pubSel,modeSel,type,statusFilter])i.addEventListener('input',draw);
  draw();
- let refreshing=false,wasRunning=false;async function refresh(){if(refreshing)return;refreshing=true;try{const j=await api('library/status','GET',undefined,true);const dot=document.querySelector('#games-scan-dot');if(dot)dot.hidden=!j.running;if(j.packages!==all.length||(wasRunning&&!j.running)){cats=await api('library','GET',undefined,true);unpack();draw()}wasRunning=j.running}catch(e){notify(e.message,true)}finally{refreshing=false}}
+ let refreshing=false,wasRunning=false;async function refresh(){if(refreshing)return;refreshing=true;try{const j=await api('library/status','GET',undefined,true);const dot=document.querySelector('#games-scan-dot');if(dot)dot.hidden=!j.running;if(j.packages!==all.length||(wasRunning&&!j.running)){cats=await api('library','GET',undefined,true);unpack();if(!document.body.classList.contains('details-open'))draw()}wasRunning=j.running}catch(e){notify(e.message,true)}finally{refreshing=false}}
  await refresh();setInterval(refresh,2000);
 }
 async function login(){heading.textContent='Sign in';if(new URLSearchParams(location.search).has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');const form=el('form',undefined,'panel narrow');const user=field(form,'Administrator username','','text'),pass=field(form,'Password','','password');user.autocomplete='username';pass.autocomplete='current-password';const submit=el('button','Sign in','primary');form.append(submit);form.onsubmit=async e=>{e.preventDefault();try{const b=await api('auth/login','POST',{username:user.value,password:pass.value});csrf=b.csrf;if(new URLSearchParams(location.search).has('first')){try{await api('scan','POST',{force:false})}catch(e){if(!e.message.includes('already running'))throw e}}location.href='/admin'}catch(err){notify(err.message,true)}};content.append(form)}
@@ -435,12 +676,14 @@ function uiSettingsFields(parent){
  };
  const grid=el('div',undefined,'form-grid');
  const sel=(lbl,opts,val)=>{const l=el('label',lbl),s=el('select');for(const [v,t]of opts){const o=el('option',t);o.value=v;s.append(o)}s.value=val;l.append(s);grid.append(l);return s};
+ const langSel=sel(t('settings.language','UI Language'),[['en','English'],['ro','Română']],localStorage.getItem('ps4_ui_lang')||'en');
  const theme=sel('Theme',[['ps4-blue','PS4 Blue (Default)'],['oled','Midnight OLED']],cur.theme);
  const view=sel('Default Library View',[['posters','Posters'],['table','Table'],['overview','Overview']],cur.view);
  const density=sel('Poster Grid Density',[['compact','Compact'],['normal','Normal'],['large','Large']],cur.density);
  const dates=sel('Date Format',[['relative','Relative (e.g. 2 days ago)'],['iso','YYYY-MM-DD'],['eu','DD/MM/YYYY']],cur.dates);
  parent.append(grid);
  return()=>{
+  localStorage.setItem('ps4_ui_lang',langSel.value);uiLang=langSel.value;
   localStorage.setItem('ps4_ui_theme',theme.value);
   localStorage.setItem('ps4_view_mode',view.value);
   localStorage.setItem('ps4_ui_density',density.value);
@@ -547,4 +790,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

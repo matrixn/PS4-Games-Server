@@ -215,7 +215,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.asset(w, r, "index.html")
 			return
 		}
-		if p == "/app.js" || p == "/style.css" || p == "/fallback.svg" || p == "/playarr-icon.png" {
+		if p == "/app.js" || p == "/style.css" || p == "/fallback.svg" || p == "/playarr-icon.png" || p == "/lang/en.json" || p == "/lang/ro.json" {
 			a.asset(w, r, p[1:])
 			return
 		}
@@ -250,6 +250,8 @@ func (a *App) asset(w http.ResponseWriter, r *http.Request, name string) {
 		w.Header().Set("Content-Type", "image/png")
 	case ".svg":
 		w.Header().Set("Content-Type", "image/svg+xml")
+	case ".json":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
 }

@@ -61,6 +61,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/ui/fallback.png`
 - `internal/server/ui/fallback.svg`
 - `internal/server/ui/index.html`
+- `internal/server/ui/lang/en.json`
+- `internal/server/ui/lang/ro.json`
 - `internal/server/ui/playarr-icon.png`
 - `internal/server/ui/style.css`
 - `internal/storage/lock.go`
