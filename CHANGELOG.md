@@ -1,10 +1,48 @@
 # Changelog
 
-- Cache IGDB cover art and panoramic artwork alongside screenshots, with 384-pixel thumbnails for console library views.
+## 0.2.9
+
+- Replace the sidebar brand symbol with the Playarr PNG icon and a rotating rainbow border.
+- Serve the embedded Playarr icon as a web asset.
+
+## 0.2.8
+
+- Open game details directly inside the Games view, with a Back to Games action. Poster, table and overview entries use the same inline details view.
+- Keep package links, screenshots, videos and related package details available in the game view.
+
+## 0.2.7
+
+- Simplify the Games page by removing its redundant scan-status panel.
+- Show a green indicator beside Games in the sidebar while a library scan is running.
+
+## 0.2.6
+
+- Separate Games and client feed endpoints into dedicated views.
+- Split administration into dedicated Settings and System pages for folders, scans, metadata, status, tasks and logs.
+- Add security and browser UI preference controls, including theme, library view, density and date format.
+- Add log-level filtering and task/status controls to the System views.
+
+## 0.2.5
+
+- Reorganize Settings and System navigation into grouped submenus for configuration, tasks and logs.
+
+## 0.2.4
+
+- Update the web interface to the Playarr PS4-blue presentation, including navigation submenus, game hero details, tags and log views.
+
+## 0.2.3
+
+- Remove the macOS runner from the CI matrix. This release does not introduce a separate server feature.
+
+## 0.2.2
+
+- Redesign the server web interface with a sidebar, library views and revised administration styling.
+- Cache IGDB cover art and panoramic artwork alongside screenshots, with 384-pixel thumbnails for console library views. Existing libraries acquire missing images during a validating scan.
 
 ## 0.2.1
 
 - Apply explicit network listeners and URLs when restarting with an existing config.json. Preserve other saved settings and validate the final port combination.
+- Allow the stable-tag GHCR image build to run independently of native release runners.
 
 ## 0.2.0
 
@@ -12,6 +50,7 @@
 - Include shared favorites with star controls and persistent is_favorite booleans.
 - Keep web library requests responsive while scan publication validates covers.
 - Bump executable, footer, build/release defaults and Docker examples to 0.2.0.
+- Build and smoke-test local Docker images and publish tagged GHCR images, including the latest alias for Synology deployments.
 
 ## 0.1.0
 
