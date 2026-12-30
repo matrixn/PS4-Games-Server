@@ -21,15 +21,17 @@ You can also browse the whole library in a web browser. The server runs as one e
 
 ## A look inside
 
-**Library:** search your collection, filter games, updates and DLC, and copy Game feed URLs. Captured from the running server with a populated library.
+**Games Library:** Sonarr/Radarr-inspired PS4-blue interface with live search, sorting, canonical filters (`Genres`, `Developers`, `Publishers`, `Game Modes`), view modes (`Posters`, `Table`, `Overview`), and a green scan indicator in the sidebar.
 
-[![Browser library with game covers, Game feeds and filters](docs/screenshots/library.png)](docs/screenshots/library.png)
+[![Playarr Games Library](docs/screenshots/library.png)](docs/screenshots/library.png)
 
-**Game details:** open a game to see its description, package information, screenshots and embedded YouTube videos below the screenshots. Rich details and screenshots use optional IGDB integration.
+### Gallery (click any screenshot to view full size)
 
-[![Game details with description and screenshot gallery](docs/screenshots/game-details.png)](docs/screenshots/game-details.png)
+| Game Details (Hero Banner) | Overview, Tags, Updates & DLC | Media Gallery & Videos |
+| :---: | :---: | :---: |
+| [![Game details hero banner](docs/screenshots/game-details.png)](docs/screenshots/game-details.png) | [![Overview, taxonomy tags, updates and DLC](docs/screenshots/game-taxonomy.png)](docs/screenshots/game-taxonomy.png) | [![Screenshots gallery and video cards](docs/screenshots/game-gallery.png)](docs/screenshots/game-gallery.png) |
 
-**Administration:** manage folders, run scans and follow one scrolling log. Captured with example settings; passwords and API secrets are not shown.
+**Administration:** manage folders, scans, metadata, status, scheduled tasks and logs with level filtering.
 
 [![Administration with scan status, server log and folder settings](docs/screenshots/admin.png)](docs/screenshots/admin.png)
 

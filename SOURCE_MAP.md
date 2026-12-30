@@ -32,6 +32,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `docs/parity.md`
 - `docs/screenshots/admin.png`
 - `docs/screenshots/game-details.png`
+- `docs/screenshots/game-gallery.png`
+- `docs/screenshots/game-taxonomy.png`
 - `docs/screenshots/library.png`
 - `docs/setup.md`
 - `docs/validation.md`
