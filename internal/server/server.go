@@ -1573,19 +1573,25 @@ func (a *App) ensureCachedVideo1080p(ctx context.Context, c config.Config, id st
 		}
 	}
 	dst := videoCachePath(c, id)
-	tmp := dst + ".part"
+	tmp := filepath.Join(dir, id+".tmp.mp4")
 	_ = os.Remove(tmp)
+	if old, err := filepath.Glob(filepath.Join(dir, id+".*part*")); err == nil {
+		for _, p := range old {
+			_ = os.Remove(p)
+		}
+	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	// Download & losslessly remux (no re-encode) true 1080p H.264 + AAC into a faststart MP4.
+	// Temp output MUST end in .mp4 (not .part) so --merge-output-format mp4 writes directly to tmp.
 	const fmtSpec = "bestvideo[height=1080][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height>=1080][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]"
 	cmd := exec.CommandContext(cmdCtx, ytdlpBin,
 		"--js-runtimes", "node",
 		"--no-warnings",
-		"--ffmpeg-location", ffmpegBin,
+		"--ffmpeg-location", filepath.Dir(ffmpegBin),
 		"-f", fmtSpec,
 		"--merge-output-format", "mp4",
-		"--postprocessor-args", "ffmpeg:-movflags +faststart",
+		"--postprocessor-args", "Merger+ffmpeg_o:-movflags +faststart",
 		"--no-playlist",
 		"-o", tmp,
 		"https://www.youtube.com/watch?v="+id,
@@ -1599,13 +1605,20 @@ func (a *App) ensureCachedVideo1080p(ctx context.Context, c config.Config, id st
 		}
 		return "", false, fmt.Errorf("1080p cache failed: %s", msg)
 	}
-	fi, err := os.Stat(tmp)
+	// Handle rare case where yt-dlp appends .mp4 again
+	actualTmp := tmp
+	if _, err := os.Stat(actualTmp); err != nil {
+		if _, err2 := os.Stat(tmp + ".mp4"); err2 == nil {
+			actualTmp = tmp + ".mp4"
+		}
+	}
+	fi, err := os.Stat(actualTmp)
 	if err != nil || fi.Size() < 64*1024 {
-		_ = os.Remove(tmp)
+		_ = os.Remove(actualTmp)
 		return "", false, fmt.Errorf("1080p cache produced empty file")
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
+	if err := os.Rename(actualTmp, dst); err != nil {
+		_ = os.Remove(actualTmp)
 		return "", false, err
 	}
 	a.recordVideoCacheEntry(c, id, fi.Size(), "1080p")
@@ -1962,6 +1975,8 @@ func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
 			}
 			jsonOut(w, 200, map[string]any{"id": id, "url": localURL, "format": "mp4", "quality": "1080p", "cached": cached, "cached_on_disk": true})
 			return
+		} else {
+			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: ip, Status: 500, DurationMs: time.Since(started).Milliseconds(), Error: err.Error()})
 		}
 	}
 	streamURL, cached, err := a.resolveYouTubeStream(r.Context(), id)
