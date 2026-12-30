@@ -15,12 +15,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"ps4server/internal/config"
 	"ps4server/internal/metadata"
 	"ps4server/internal/ps4"
 	"ps4server/internal/scanner"
 	"ps4server/internal/storage"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -248,6 +250,14 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		p := r.URL.Path
 		if p == "/health" {
 			jsonOut(w, 200, map[string]string{"status": "ok"})
+			return
+		}
+		if p == "/video/stream" {
+			if r.Method != "GET" && r.Method != "HEAD" {
+				fail(w, 405, "GET or HEAD required")
+				return
+			}
+			a.videoStream(w, r)
 			return
 		}
 		if strings.HasPrefix(p, "/pkg/") || strings.HasPrefix(p, "/covers/") || p == "/background" {
@@ -835,6 +845,44 @@ func serveFile(w http.ResponseWriter, r *http.Request, root, rel string) {
 	}
 	http.ServeContent(w, r, s.Name(), s.ModTime(), f)
 }
+var validYouTubeID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+
+func (a *App) videoStream(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if !validYouTubeID.MatchString(id) {
+		fail(w, 400, "invalid YouTube video ID")
+		return
+	}
+	bin, err := exec.LookPath("yt-dlp")
+	if err != nil {
+		fail(w, 503, "yt-dlp is not available on this server")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]", "-g", "--no-playlist", "https://www.youtube.com/watch?v="+id)
+	out, err := cmd.Output()
+	if err != nil {
+		fail(w, 502, "failed to resolve video stream")
+		return
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) == 0 || lines[0] == "" {
+		fail(w, 502, "no stream URL returned")
+		return
+	}
+	streamURL := strings.TrimSpace(lines[0])
+	if !strings.HasPrefix(streamURL, "https://") && !strings.HasPrefix(streamURL, "http://") {
+		fail(w, 502, "unexpected stream URL")
+		return
+	}
+	if r.URL.Query().Get("redirect") == "1" {
+		http.Redirect(w, r, streamURL, http.StatusFound)
+		return
+	}
+	jsonOut(w, 200, map[string]string{"id": id, "url": streamURL, "format": "mp4"})
+}
+
 func (a *App) download(w http.ResponseWriter, r *http.Request) {
 	c := a.Config()
 	p := r.URL.Path

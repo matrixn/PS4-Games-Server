@@ -12,7 +12,11 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags 
 # Prepare architecture-independent files on the builder's CPU. The target stage
 # executes no RUN commands, so amd64/arm64 image builds do not require emulation.
 FROM --platform=$BUILDPLATFORM alpine:3.23 AS runtime-files
-RUN apk add --no-cache ca-certificates && addgroup -g 10001 ps4 && adduser -D -u 10001 -G ps4 ps4 && mkdir /config /data /packages
+ARG TARGETARCH
+RUN apk add --no-cache ca-certificates curl && addgroup -g 10001 ps4 && adduser -D -u 10001 -G ps4 ps4 && mkdir /config /data /packages \
+ && if [ "$TARGETARCH" = "arm64" ]; then YT="yt-dlp_linux_aarch64"; else YT="yt-dlp_linux"; fi \
+ && curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$YT" -o /usr/local/bin/yt-dlp \
+ && chmod 0755 /usr/local/bin/yt-dlp
 
 FROM alpine:3.23
 COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -20,6 +24,7 @@ COPY --from=runtime-files /etc/passwd /etc/group /etc/
 COPY --from=runtime-files --chown=10001:10001 /config /config
 COPY --from=runtime-files --chown=10001:10001 /data /data
 COPY --from=runtime-files /packages /packages
+COPY --from=runtime-files /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp
 COPY --from=build /ps4-server /usr/local/bin/ps4-server
 USER 10001:10001
 WORKDIR /data
