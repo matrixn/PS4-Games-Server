@@ -1014,6 +1014,14 @@ body.auth-screen #message { max-width: none; margin: 0 0 12px; }
 .google-btn-alt { background: rgba(255, 255, 255, 0.08); color: #f8fafc; border-color: rgba(255, 255, 255, 0.22); }
 .google-btn-alt:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
 .auth-hint { margin: 10px 0 0; text-align: center; font-size: 11.5px; color: #94a3b8; }
+.auth-recovery-row { margin-top: 14px; text-align: center; }
+.auth-recovery-link { color: #7dd3fc; font-size: 12.5px; text-decoration: none; opacity: 0.85; transition: opacity .15s; }
+.auth-recovery-link:hover { opacity: 1; text-decoration: underline; }
+.verify-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 22px; background: rgba(251, 191, 36, 0.14); border-bottom: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a; font-size: 13px; font-weight: 500;
+}
 @media (max-width: 520px) {
   .auth-cover-grid { grid-template-columns: repeat(3, 1fr); }
   .google-actions { grid-template-columns: 1fr; }

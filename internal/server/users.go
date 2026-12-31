@@ -33,15 +33,20 @@ var (
 )
 
 type UserRecord struct {
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	Picture      string `json:"picture,omitempty"`
-	Role         string `json:"role"`     // "admin" | "user"
-	Provider     string `json:"provider"` // "google" | "local"
-	GoogleSub    string `json:"google_sub,omitempty"`
-	PasswordHash string `json:"password_hash,omitempty"`
-	CreatedAt    string `json:"created_at"`
+	ID            string `json:"id"`
+	Email         string `json:"email"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture,omitempty"`
+	Role          string `json:"role"`     // "admin" | "user"
+	Provider      string `json:"provider"` // "google" | "local"
+	GoogleSub     string `json:"google_sub,omitempty"`
+	PasswordHash  string `json:"password_hash,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	EmailVerified bool   `json:"email_verified"`
+	VerifyToken   string `json:"verify_token,omitempty"`
+	VerifyCode    string `json:"verify_code,omitempty"`
+	VerifyExpires string `json:"verify_expires,omitempty"`
+	GraceDeadline string `json:"grace_deadline,omitempty"`
 }
 
 type InstalledGameRecord struct {
@@ -292,8 +297,11 @@ func (a *App) googleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	var actCode, actToken string
+	isNewGoogle := false
 	if found == nil {
-		st.Users = append(st.Users, UserRecord{
+		isNewGoogle = true
+		newUser := UserRecord{
 			ID:        shortID("usr"),
 			Email:     email,
 			Name:      strings.TrimSpace(info.Name),
@@ -302,16 +310,23 @@ func (a *App) googleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 			Provider:  "google",
 			GoogleSub: info.Sub,
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		})
+		}
+		actCode, actToken = assignVerificationLocked(&newUser, true)
+		st.Users = append(st.Users, newUser)
 		found = &st.Users[len(st.Users)-1]
+	} else if isUserGraceExpired(*found, time.Now().UTC()) {
+		a.mu.Unlock()
+		http.Redirect(w, r, "/login?error=account_inactive", http.StatusSeeOther)
+		return
 	}
 	user := *found
 	totalUsers := len(st.Users) + 1
 	_ = a.saveUsersStore(st)
 	a.newUserSessionLocked(w, r, user)
 	a.mu.Unlock()
-	if info.Sub != "" {
+	if isNewGoogle {
 		a.notifyNewUserEmail(user.Name, user.Email, "Google", totalUsers)
+		a.sendActivationEmailAsync(user.Name, user.Email, actCode, actToken, 7)
 	}
 
 	nextURL := "/consoles"
@@ -374,6 +389,7 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 		PasswordHash: hash,
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
+	actCode, actToken := assignVerificationLocked(&u, true)
 	st.Users = append(st.Users, u)
 	if err := a.saveUsersStore(st); err != nil {
 		fail(w, 500, "failed to save user")
@@ -381,7 +397,8 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s := a.newUserSessionLocked(w, r, u)
 	a.notifyNewUserEmail(u.Name, u.Email, "Local", len(st.Users)+1)
-	jsonOut(w, 201, map[string]any{"csrf": s.CSRF, "user": map[string]string{"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role}})
+	a.sendActivationEmailAsync(u.Name, u.Email, actCode, actToken, 7)
+	jsonOut(w, 201, map[string]any{"csrf": s.CSRF, "user": map[string]any{"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "email_verified": false, "grace_deadline": u.GraceDeadline}})
 }
 
 func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
@@ -407,7 +424,10 @@ func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 			out = append(out, map[string]any{
 				"id": u.ID, "email": u.Email, "name": u.Name, "picture": u.Picture,
 				"role": u.Role, "provider": u.Provider, "primary": false,
-				"created_at": u.CreatedAt, "consoles": counts[u.ID],
+				"email_verified": isUserVerified(u),
+				"grace_expired":  isUserGraceExpired(u, time.Now().UTC()),
+				"days_left":      userDaysLeft(u, time.Now().UTC()),
+				"created_at":     u.CreatedAt, "consoles": counts[u.ID],
 			})
 		}
 		jsonOut(w, 200, out)
@@ -468,10 +488,11 @@ func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "PUT" {
 		var b struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			Role     string `json:"role"`
-			Password string `json:"password"`
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			Role          string `json:"role"`
+			Password      string `json:"password"`
+			EmailVerified *bool  `json:"email_verified"`
 		}
 		if !decode(w, r, &b) {
 			return
@@ -504,6 +525,13 @@ func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		if b.Role == "admin" || b.Role == "user" {
 			st.Users[idx].Role = b.Role
+		}
+		if b.EmailVerified != nil && *b.EmailVerified {
+			st.Users[idx].EmailVerified = true
+			st.Users[idx].VerifyCode = ""
+			st.Users[idx].VerifyToken = ""
+			st.Users[idx].VerifyExpires = ""
+			st.Users[idx].GraceDeadline = ""
 		}
 		if b.Password != "" {
 			hash, err := config.Hash(b.Password)

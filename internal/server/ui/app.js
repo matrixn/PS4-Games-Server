@@ -1077,7 +1077,10 @@ async function login(){
  const nextUrl=['/activate','/consoles','/saves','/library','/admin'].includes(qs.get('next'))?qs.get('next'):'/admin';
  if(qs.has('expired'))notify('Your session has expired. Please sign in again.',true);
  if(qs.has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');
- if(qs.has('error'))notify('Sign-in failed: '+qs.get('error'),true);
+ if(qs.has('error')){
+  const emap={account_inactive:'Account inactive: email was not confirmed within 7 days. Reactivate it at /recovery.',oauth_state:'Google sign-in state expired. Please try again.',oauth_cancelled:'Google sign-in was cancelled.'};
+  notify(emap[qs.get('error')]||('Sign-in failed: '+qs.get('error')),true);
+ }
 
  // Animated floating game covers backdrop (uses public local cover URLs only)
  let backdrop=document.querySelector('.auth-backdrop');
@@ -1234,6 +1237,136 @@ async function login(){
   card.append(gRow);
   card.append(el('p','New Google accounts are created automatically on first sign-in.','auth-hint'));
  }
+ const recLinkWrap=el('div',undefined,'auth-recovery-row');
+ const recLink=el('a','Forgot to activate your account?','auth-recovery-link');
+ recLink.href='/recovery';
+ recLinkWrap.append(recLink);
+ card.append(recLinkWrap);
+ content.append(card);
+}
+
+function attachAuthBackdrop(){
+ let backdrop=document.querySelector('.auth-backdrop');
+ if(backdrop)return;
+ backdrop=el('div',undefined,'auth-backdrop');
+ backdrop.setAttribute('aria-hidden','true');
+ const vignette=el('div',undefined,'auth-vignette');
+ const orb1=el('div',undefined,'auth-orb auth-orb-1');
+ const orb2=el('div',undefined,'auth-orb auth-orb-2');
+ const grid=el('div',undefined,'auth-cover-grid');
+ backdrop.append(grid,orb1,orb2,vignette);
+ document.body.prepend(backdrop);
+ fetch('/api/v1/auth/wallpapers').then(r=>r.ok?r.json():[]).then(urls=>{
+  if(!Array.isArray(urls)||!urls.length)return;
+  for(let c=0;c<5;c++){
+   const col=el('div',undefined,'auth-cover-col '+(c%2===0?'dir-up':'dir-down'));
+   const track=el('div',undefined,'auth-cover-track');
+   const items=[];for(let i=0;i<6;i++)items.push(urls[(c*3+i)%urls.length]);
+   for(const u of [...items,...items]){
+    const safe=safeURL(u);if(!safe)continue;
+    const img=el('img',undefined,'auth-cover-tile');img.src=safe;img.loading='lazy';img.alt='';
+    img.onerror=()=>{img.style.visibility='hidden'};
+    track.append(img);
+   }
+   col.append(track);grid.append(col);
+  }
+ }).catch(()=>{});
+}
+
+async function verifyPage(){
+ document.body.classList.add('auth-screen');
+ heading.textContent='';
+ attachAuthBackdrop();
+ const token=new URLSearchParams(location.search).get('token')||'';
+ const card=el('div',undefined,'auth-card');
+ card.append(el('h1','Account Activation','auth-title'));
+ if(!token){
+  card.append(el('p','Missing activation token.','auth-subtitle'),el('a','Go to Account Recovery →','google-btn'));
+  card.lastChild.href='/recovery';
+  content.append(card);return;
+ }
+ try{
+  const res=await fetch('/api/v1/auth/verify?token='+encodeURIComponent(token));
+  const data=await res.json();
+  if(!res.ok)throw Error(data.error||'Invalid or expired activation link.');
+  card.append(el('p',`✓ Your account (${data.email}) is now verified and active!`,'success'));
+  const btn=el('a','Sign In Now','primary auth-submit');btn.style.display='block';btn.style.textAlign='center';btn.style.textDecoration='none';btn.href='/login';
+  card.append(btn);
+ }catch(err){
+  card.append(el('p',err.message,'error'));
+  const rec=el('a','Request New Activation Code →','google-btn');rec.href='/recovery';rec.style.marginTop='12px';
+  card.append(rec);
+ }
+ content.append(card);
+}
+
+async function recoveryPage(){
+ document.body.classList.add('auth-screen');
+ heading.textContent='';
+ attachAuthBackdrop();
+ const card=el('div',undefined,'auth-card');
+ const head=el('div',undefined,'auth-brand');
+ head.append(el('h1','Activate Account','auth-title'),el('p','Request a new activation code or enter the code from your email','auth-subtitle'));
+ card.append(head);
+
+ let activeCapId='';
+ const capBox=el('div',undefined,'captcha-box');
+ const capRow=el('div',undefined,'captcha-row');
+ const capImg=el('img',undefined,'captcha-img');capImg.alt='Security check';
+ const capRef=button('↻',()=>refreshCap(),'icon-btn captcha-refresh');
+ const capAns=el('input',undefined,'captcha-input');capAns.type='text';capAns.inputMode='numeric';capAns.maxLength=4;capAns.required=true;capAns.placeholder='Answer';
+ capRow.append(capImg,capRef,capAns);
+ capBox.append(el('span','Solve the math image to verify you are human','captcha-label'),capRow);
+ async function refreshCap(){
+  capAns.value='';
+  try{
+   const res=await fetch('/api/v1/auth/captcha',{cache:'no-store'});
+   if(!res.ok)return;
+   const d=await res.json();activeCapId=d.id||'';capImg.src=d.image_url+'?t='+Date.now();
+  }catch{}
+ }
+ await refreshCap();
+
+ const reqForm=el('form',undefined,'auth-form');
+ const rEmail=field(reqForm,'Account email address','','email');rEmail.required=true;
+ reqForm.append(capBox);
+ const statusMsg=el('p','','auth-hint');
+ const reqBtn=el('button','Send Activation Code','primary auth-submit');reqBtn.type='submit';
+ reqForm.append(reqBtn,statusMsg);
+
+ const confForm=el('form',undefined,'auth-form');confForm.style.marginTop='18px';confForm.style.paddingTop='16px';confForm.style.borderTop='1px solid rgba(255,255,255,0.12)';
+ const cCode=field(confForm,'Already have a code? Enter it (ABCD-1234)','','text');
+ cCode.classList.add('code-input');cCode.maxLength=9;cCode.placeholder='ABCD-1234';
+ cCode.oninput=()=>{const raw=cCode.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);cCode.value=raw.length>4?raw.slice(0,4)+'-'+raw.slice(4):raw};
+ const cBtn=el('button','Activate Account','primary auth-submit');cBtn.type='submit';
+ confForm.append(cBtn);
+
+ reqForm.onsubmit=async e=>{
+  e.preventDefault();reqBtn.disabled=true;statusMsg.className='auth-hint';statusMsg.textContent='';
+  try{
+   const r=await fetch('/api/v1/auth/recovery/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:rEmail.value.trim(),captcha_id:activeCapId,captcha_answer:capAns.value.trim()})});
+   const d=await r.json();
+   if(!r.ok){statusMsg.className='auth-hint error';statusMsg.textContent=d.error||'Failed';await refreshCap();return;}
+   statusMsg.className='auth-hint success';statusMsg.textContent=d.message||'Code sent.';
+   await refreshCap();
+  }catch(err){statusMsg.className='auth-hint error';statusMsg.textContent=err.message;await refreshCap();}
+  finally{reqBtn.disabled=false}
+ };
+ confForm.onsubmit=async e=>{
+  e.preventDefault();cBtn.disabled=true;
+  try{
+   const r=await fetch('/api/v1/auth/recovery/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:rEmail.value.trim(),code:cCode.value.trim()})});
+   const d=await r.json();
+   if(!r.ok){notify(d.error||'Activation failed',true);return;}
+   notify(d.message||'Account activated!');
+   setTimeout(()=>{location.href='/login'},1400);
+  }catch(err){notify(err.message,true)}
+  finally{cBtn.disabled=false}
+ };
+ const backWrap=el('div',undefined,'auth-recovery-row');
+ const back=el('a','← Back to Sign In','auth-recovery-link');back.href='/login';
+ backWrap.append(back);
+ card.append(reqForm,confForm,backWrap);
  content.append(card);
 }
 
@@ -1252,8 +1385,28 @@ document.addEventListener('visibilitychange',()=>{
   location.href='/login?expired=1';
  }
 });
+function renderVerificationBanner(session){
+ const old=document.querySelector('#verify-banner');
+ if(old)old.remove();
+ if(!session||!session.user||!session.user.id||session.user.id==='admin'||session.user.email_verified!==false)return;
+ const days=Number(session.user.days_left)||0;
+ const bar=el('div',undefined,'verify-banner');bar.id='verify-banner';
+ const txt=days>0?`⚠ Your email (${session.user.email}) is not confirmed yet. You have ${days} day(s) left before this account becomes inactive.`:`⚠ Your email confirmation grace period has expired. Please activate your account now.`;
+ bar.append(el('span',txt));
+ const acts=el('div',undefined,'row-actions');
+ acts.append(button('Resend Email',async()=>{
+  await api('auth/resend-verification','POST',{});
+  notify('Activation email resent! Check your inbox.');
+ },'icon-btn'));
+ const codeLink=el('a','Enter Code','icon-btn');codeLink.href='/recovery';
+ acts.append(codeLink);
+ bar.append(acts);
+ const mainWrap=document.querySelector('.main-wrap');
+ if(mainWrap)mainWrap.prepend(bar);
+}
 function applyRoleChrome(session){
  scheduleSessionExpiry(session);
+ renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
  for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
@@ -1621,6 +1774,9 @@ async function admin(){
     tdUser.append(el('div',u.name||u.email,u.primary?'src-pkg':''));
     if(u.email&&u.email!==u.name)tdUser.append(el('div',u.email,'pkg-path'));
     if(u.primary)tdUser.append(el('span','Primary Setup Admin','save-badge info'));
+    else if(u.grace_expired)tdUser.append(el('span','Inactive (Unverified)','save-badge warn'));
+    else if(u.email_verified===false)tdUser.append(el('span',`Unverified (${u.days_left||0}d left)`,'save-badge warn'));
+    else tdUser.append(el('span','Verified','save-badge synced'));
     const tdProv=el('td',u.provider==='admin-setup'?'Admin Setup':u.provider==='google'?'Google':'Local');
     const tdRole=el('td');
     if(u.primary){
@@ -1643,6 +1799,13 @@ async function admin(){
     if(u.primary){
      aw.append(button('Security Settings',()=>{location.href='/admin?tab=general'},'icon-btn'));
     }else{
+     if(u.email_verified===false){
+      aw.append(button('Mark Verified',async()=>{
+       await api('users','PUT',{id:u.id,email_verified:true});
+       notify(`Marked ${u.email} as verified.`);
+       await loadUsersTable();
+      },'icon-btn'));
+     }
      if(u.provider!=='google'){
       aw.append(button('Reset Password',async()=>{
        const np=prompt(`Enter new password (min 12 chars) for ${u.email}:`);
@@ -1939,7 +2102,7 @@ async function admin(){
    const evWeekly=field(evRow,'Weekly digest (Saturday)',Boolean(em.notify_weekly_digest),'checkbox');
    const tplRow=el('div',undefined,'row');tplRow.style.marginTop='12px';
    const tplLbl=el('label','Test / Preview template');const tplSel=el('select');
-   for(const [v,lbl] of [['daily_digest','Daily Digest (with charts)'],['weekly_digest','Weekly Digest — Saturday (with 7-day chart)'],['new_user','New User Registered'],['console_paired','Console Activated (with summary)'],['error_alert','System / Client Error Alert'],['test','Simple Test Email']]){
+   for(const [v,lbl] of [['activation','Account Activation (with code & link)'],['daily_digest','Daily Digest (with charts)'],['weekly_digest','Weekly Digest — Saturday (with 7-day chart)'],['new_user','New User Registered'],['console_paired','Console Activated (with summary)'],['error_alert','System / Client Error Alert'],['test','Simple Test Email']]){
     const o=el('option',lbl);o.value=v;tplSel.append(o);
    }
    tplLbl.append(tplSel);
@@ -1999,4 +2162,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

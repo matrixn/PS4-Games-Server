@@ -76,6 +76,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/ui/style.css`
 - `internal/server/users.go`
 - `internal/server/users_test.go`
+- `internal/server/verification.go`
 - `internal/storage/lock.go`
 - `internal/storage/lock_other.go`
 - `internal/storage/lock_test.go`

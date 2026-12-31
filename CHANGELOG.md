@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.49
+
+- Add **email activation with 7-day grace period** (`internal/server/verification.go`) for both Google OAuth and local registrations: sends HTML activation email with one-click `/verify?token=...` link and 8-character `XXXX-XXXX` code.
+- Allow login during the 7-day grace period while displaying a persistent warning banner (`#verify-banner`) with days remaining, **Resend Email**, and **Enter Code** (`/recovery`).
+- Deactivate accounts that remain unverified past 7 days (block manual and Google login with redirect/prompt to `/recovery`).
+- Add public **`/recovery`** page (`POST /api/v1/auth/recovery/request` with PNG math CAPTCHA reporting clearly whether the email exists, plus `POST /api/v1/auth/recovery/confirm`) and subtle **`Forgot to activate your account?`** link on `/login`.
+- Add **`Mark Verified`** button and verification badges in **Users** admin view (`/admin?tab=users`), plus `activation` template option in Email Preview/Test.
+
 ## 0.2.48
 
 - Add Gmail-compatible HTML email suite (`internal/server/email_templates.go`) with inline CSS, PS4-blue Playarr header, KPI cards, horizontal library bars, and 7-day vertical download/error bar charts.

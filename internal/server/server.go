@@ -567,7 +567,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			fail(w, 405, "GET or HEAD required")
 			return
 		}
-		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
+		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/recovery" || p == "/verify" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
 			c := a.Config()
 			needAuth := p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" || (c.Users.Enabled && (p == "/" || p == "/library"))
 			if needAuth {
@@ -761,6 +761,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.registerUser(w, r)
 		return
 	}
+	if route == "auth/verify" {
+		a.verifyEmailToken(w, r)
+		return
+	}
+	if route == "auth/recovery/request" && r.Method == "POST" {
+		a.recoveryRequest(w, r)
+		return
+	}
+	if route == "auth/recovery/confirm" && r.Method == "POST" {
+		a.recoveryConfirm(w, r)
+		return
+	}
 	if route == "device/code" && r.Method == "POST" {
 		a.deviceCode(w, r)
 		return
@@ -796,8 +808,25 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "auth/session" && r.Method == "GET" {
 		c := a.Config()
-		userInfo := map[string]string{
+		verified := true
+		daysLeft := 0
+		graceDeadline := ""
+		if s.UserID != "" && s.UserID != "admin" {
+			a.mu.Lock()
+			st := a.loadUsersStore()
+			a.mu.Unlock()
+			for _, u := range st.Users {
+				if u.ID == s.UserID {
+					verified = isUserVerified(u)
+					daysLeft = userDaysLeft(u, time.Now().UTC())
+					graceDeadline = u.GraceDeadline
+					break
+				}
+			}
+		}
+		userInfo := map[string]any{
 			"id": s.UserID, "email": s.Email, "name": s.Name, "role": s.Role, "provider": s.Provider,
+			"email_verified": verified, "days_left": daysLeft, "grace_deadline": graceDeadline,
 		}
 		resp := map[string]any{
 			"csrf": s.CSRF, "setup": s.Setup,
@@ -810,6 +839,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			resp["google_secret_set"] = c.Users.GoogleClientSecret != ""
 		}
 		jsonOut(w, 200, resp)
+		return
+	}
+	if route == "auth/resend-verification" && r.Method == "POST" {
+		a.resendVerification(w, r, s)
 		return
 	}
 	if route == "auth/logout" && r.Method == "POST" {
@@ -1214,11 +1247,15 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 			email := strings.ToLower(strings.TrimSpace(b.Username))
 			for _, u := range st.Users {
 				if u.Provider == "local" && strings.EqualFold(u.Email, email) && config.Verify(u.PasswordHash, b.Password) {
+					if isUserGraceExpired(u, time.Now().UTC()) {
+						fail(w, 403, "Account inactive: email was not confirmed within 7 days. Reactivate your account at /recovery.")
+						return
+					}
 					a.mu.Lock()
 					delete(a.attempts, ip)
 					s := a.newUserSessionLocked(w, r, u)
 					a.mu.Unlock()
-					jsonOut(w, 200, map[string]any{"csrf": s.CSRF, "role": u.Role})
+					jsonOut(w, 200, map[string]any{"csrf": s.CSRF, "role": u.Role, "email_verified": isUserVerified(u)})
 					return
 				}
 			}

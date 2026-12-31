@@ -251,3 +251,78 @@ func TestCaptchaRejectedWhenWrongOrReplayed(t *testing.T) {
 		t.Fatalf("expected 400 on replayed captcha, got %d", w.Code)
 	}
 }
+
+func TestEmailActivationGracePeriodAndRecovery(t *testing.T) {
+	c := config.Defaults()
+	c.DataDir = t.TempDir()
+	c.PublicURL = "http://nas:3000"
+	c.Configured = true
+	c.Admin.Username = "admin"
+	hash, _ := config.Hash("admin-test-password-123")
+	c.Admin.Hash = hash
+	c.Users.Enabled = true
+	c.Users.AllowRegistration = true
+	a, err := New(t.Context(), t.TempDir()+"/config.json", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	h := a.Handler(false)
+
+	// 1. Register user -> unverified with 7-day grace deadline.
+	uc, _ := registerTestUser(t, a, h, "grace@example.com", "Grace User", "grace-password-123")
+	sessW := request(t, h, "GET", "/api/v1/auth/session", nil, uc, "")
+	if !bytes.Contains(sessW.Body.Bytes(), []byte(`"email_verified":false`)) {
+		t.Fatalf("expected email_verified:false during grace period, got %s", sessW.Body.String())
+	}
+
+	// 2. Recovery reports 404 clearly for non-existent email (with valid captcha).
+	c1, a1 := testCaptcha(t, a)
+	miss := request(t, h, "POST", "/api/v1/auth/recovery/request", map[string]string{
+		"email": "nobody@example.com", "captcha_id": c1, "captcha_answer": a1,
+	}, nil, "")
+	if miss.Code != 404 || !bytes.Contains(miss.Body.Bytes(), []byte("No account found")) {
+		t.Fatalf("expected clear 404 for unknown email, got %d %s", miss.Code, miss.Body.String())
+	}
+
+	// 3. Expire grace period -> manual login is blocked (403).
+	a.mu.Lock()
+	st := a.loadUsersStore()
+	st.Users[0].GraceDeadline = "2020-01-01T00:00:00Z"
+	_ = a.saveUsersStore(st)
+	a.mu.Unlock()
+	c2, a2 := testCaptcha(t, a)
+	blocked := request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "grace@example.com", "password": "grace-password-123",
+		"captcha_id": c2, "captcha_answer": a2,
+	}, nil, "")
+	if blocked.Code != 403 {
+		t.Fatalf("expected 403 after 7-day grace expiry, got %d %s", blocked.Code, blocked.Body.String())
+	}
+
+	// 4. Recovery request succeeds for existing email, issues new code, and confirm reactivates account!
+	c3, a3 := testCaptcha(t, a)
+	reqOK := request(t, h, "POST", "/api/v1/auth/recovery/request", map[string]string{
+		"email": "grace@example.com", "captcha_id": c3, "captcha_answer": a3,
+	}, nil, "")
+	if reqOK.Code != 200 || !bytes.Contains(reqOK.Body.Bytes(), []byte(`"exists":true`)) {
+		t.Fatalf("expected exists:true recovery response, got %d %s", reqOK.Code, reqOK.Body.String())
+	}
+	a.mu.Lock()
+	newCode := a.loadUsersStore().Users[0].VerifyCode
+	a.mu.Unlock()
+	conf := request(t, h, "POST", "/api/v1/auth/recovery/confirm", map[string]string{
+		"email": "grace@example.com", "code": newCode,
+	}, nil, "")
+	if conf.Code != 200 {
+		t.Fatalf("recovery confirm failed: %d %s", conf.Code, conf.Body.String())
+	}
+	c4, a4 := testCaptcha(t, a)
+	afterLogin := request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "grace@example.com", "password": "grace-password-123",
+		"captcha_id": c4, "captcha_answer": a4,
+	}, nil, "")
+	if afterLogin.Code != 200 || !bytes.Contains(afterLogin.Body.Bytes(), []byte(`"email_verified":true`)) {
+		t.Fatalf("expected verified login after recovery, got %d %s", afterLogin.Code, afterLogin.Body.String())
+	}
+}

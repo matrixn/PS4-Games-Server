@@ -162,6 +162,34 @@ func verticalChartHTML(series []dayBucket) string {
 	return cols.String()
 }
 
+func renderActivationEmail(name, email, code, verifyURL, recoveryURL string, daysLeft int) (subject, textBody, htmlBody string) {
+	subject = "Playarr: Activate your account"
+	graceTxt := "Confirm within 7 days so your account stays active."
+	if daysLeft > 0 && daysLeft < 7 {
+		graceTxt = fmt.Sprintf("You have %d day(s) left in your grace period to confirm this account.", daysLeft)
+	} else if daysLeft <= 0 {
+		graceTxt = "Your grace period expired. Activate now to reactivate your account."
+	}
+	textBody = fmt.Sprintf("Hello %s,\n\nActivate your Playarr account (%s):\nLink: %s\nActivation Code: %s (enter at %s)\n\n%s",
+		name, email, verifyURL, code, recoveryURL, graceTxt)
+	inner := fmt.Sprintf(`<p style="font-size:14px;color:#e2e8f0;line-height:1.6;margin:0 0 14px;">Hello <strong>%s</strong>,</p>
+<p style="font-size:13px;color:#cbd5e1;line-height:1.6;margin:0 0 18px;">%s</p>
+<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="background:#0c1424;border:1px solid #1e2e4a;border-radius:10px;margin:0 0 18px;">
+  <tr><td align="center" style="padding:18px;">
+    <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;">Activation Code</div>
+    <div style="font-size:28px;font-weight:800;letter-spacing:0.18em;color:#7ae5e0;font-family:ui-monospace,Menlo,monospace;">%s</div>
+    <div style="padding-top:16px;">
+      <a href="%s" style="display:inline-block;padding:11px 24px;background:linear-gradient(90deg,#0070D1,#0ea5e9);color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;border-radius:8px;">Activate Account Now</a>
+    </div>
+  </td></tr>
+</table>
+<p style="font-size:12px;color:#94a3b8;line-height:1.5;margin:0;">Or enter the code manually at <a href="%s" style="color:#38bdf8;">%s</a>.</p>`,
+		html.EscapeString(name), html.EscapeString(graceTxt), html.EscapeString(code),
+		html.EscapeString(verifyURL), html.EscapeString(recoveryURL), html.EscapeString(recoveryURL))
+	htmlBody = emailShell("Activate Your Account", "Confirm your email address for Playarr", inner)
+	return subject, textBody, htmlBody
+}
+
 func renderNewUserEmail(name, email, provider string, totalUsers int) (subject, textBody, htmlBody string) {
 	subject = fmt.Sprintf("Playarr: New User Registered — %s", name)
 	textBody = fmt.Sprintf("New user registered on Playarr.\n\nName: %s\nEmail: %s\nProvider: %s\nTotal users: %d", name, email, provider, totalUsers)
