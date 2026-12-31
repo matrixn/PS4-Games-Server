@@ -645,6 +645,9 @@ func (a *App) auth(r *http.Request) (session, bool) {
 	}
 	return s, true
 }
+func isHTTPSRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
 func (a *App) newSessionLocked(w http.ResponseWriter, r *http.Request, setup bool) session {
 	for k, v := range a.sessions {
 		if time.Now().After(v.Expires) {
@@ -665,7 +668,9 @@ func (a *App) newSessionLocked(w http.ResponseWriter, r *http.Request, setup boo
 	id := config.Token()
 	s := session{CSRF: config.Token(), Expires: time.Now().Add(dur), Setup: setup, UserID: "admin", Role: "admin", Name: a.cfg.Admin.Username, Provider: "admin"}
 	a.sessions[id] = s
-	http.SetCookie(w, &http.Cookie{Name: "ps4_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || strings.HasPrefix(a.cfg.PublicURL, "https://"), MaxAge: int(dur.Seconds())})
+	// SameSite=Lax is required so browsers send the session cookie on top-level GET
+	// redirects returning from Google OAuth2 while still blocking cross-site POSTs.
+	http.SetCookie(w, &http.Cookie{Name: "ps4_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPSRequest(r), MaxAge: int(dur.Seconds())})
 	return s
 }
 func csrf(r *http.Request, s session) bool {
@@ -851,7 +856,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			delete(a.sessions, c.Value)
 		}
 		a.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: "ps4_session", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.SetCookie(w, &http.Cookie{Name: "ps4_session", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		jsonOut(w, 200, map[string]bool{"ok": true})
 		return
 	}

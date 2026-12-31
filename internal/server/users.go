@@ -208,13 +208,13 @@ func (a *App) googleOAuthStart(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: "ps4_oauth_state", Value: state, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, MaxAge: 600,
-		Secure: r.TLS != nil || strings.HasPrefix(c.PublicURL, "https://"),
+		Secure: isHTTPSRequest(r),
 	})
-	if ret := r.URL.Query().Get("next"); ret == "/activate" || ret == "/consoles" || ret == "/library" {
+	if ret := r.URL.Query().Get("next"); ret == "/activate" || ret == "/consoles" || ret == "/saves" || ret == "/library" {
 		http.SetCookie(w, &http.Cookie{
 			Name: "ps4_oauth_next", Value: ret, Path: "/", HttpOnly: true,
 			SameSite: http.SameSiteLaxMode, MaxAge: 600,
-			Secure: r.TLS != nil || strings.HasPrefix(c.PublicURL, "https://"),
+			Secure: isHTTPSRequest(r),
 		})
 	}
 	q := url.Values{}
@@ -330,7 +330,7 @@ func (a *App) googleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nextURL := "/consoles"
-	if nc, err := r.Cookie("ps4_oauth_next"); err == nil && (nc.Value == "/activate" || nc.Value == "/consoles" || nc.Value == "/library") {
+	if nc, err := r.Cookie("ps4_oauth_next"); err == nil && (nc.Value == "/activate" || nc.Value == "/consoles" || nc.Value == "/saves" || nc.Value == "/library") {
 		nextURL = nc.Value
 	}
 	http.SetCookie(w, &http.Cookie{Name: "ps4_oauth_next", Value: "", Path: "/", MaxAge: -1})

@@ -200,7 +200,7 @@ func (a *App) emailGoogleStart(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: "ps4_email_oauth_state", Value: state, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, MaxAge: 600,
-		Secure: r.TLS != nil || strings.HasPrefix(c.PublicURL, "https://"),
+		Secure: isHTTPSRequest(r),
 	})
 	q := url.Values{}
 	q.Set("client_id", c.Users.GoogleClientID)

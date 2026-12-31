@@ -325,4 +325,8 @@ func TestEmailActivationGracePeriodAndRecovery(t *testing.T) {
 	if afterLogin.Code != 200 || !bytes.Contains(afterLogin.Body.Bytes(), []byte(`"email_verified":true`)) {
 		t.Fatalf("expected verified login after recovery, got %d %s", afterLogin.Code, afterLogin.Body.String())
 	}
+	// Verify session cookie uses SameSite=Lax so Google OAuth2 redirects stay logged in.
+	if setCookie := afterLogin.Header().Get("Set-Cookie"); !bytes.Contains([]byte(setCookie), []byte("SameSite=Lax")) {
+		t.Fatalf("expected SameSite=Lax on ps4_session cookie, got %q", setCookie)
+	}
 }

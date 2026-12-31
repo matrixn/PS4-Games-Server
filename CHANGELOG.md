@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.50
+
+- Fix Google OAuth2 login/register bouncing back to `/login` after redirect: change `ps4_session` cookie from `SameSite=Strict` to `SameSite=Lax` (required so browsers send the session cookie on top-level GET redirects returning from Google) and base the `Secure` flag on the actual request (`r.TLS` / `X-Forwarded-Proto: https`) so LAN HTTP access works even when `PS4_PUBLIC_URL` uses HTTPS.
+- Also allow `/saves` as a valid `next` return path after Google OAuth2 sign-in.
+
 ## 0.2.49
 
 - Add **email activation with 7-day grace period** (`internal/server/verification.go`) for both Google OAuth and local registrations: sends HTML activation email with one-click `/verify?token=...` link and 8-character `XXXX-XXXX` code.
