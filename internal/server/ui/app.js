@@ -9,7 +9,7 @@ async function loadLang(){
  translateChrome();
 }
 function translateChrome(){
- const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs'};
+ const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs'};
  for(const [nav,key] of Object.entries(map)){
   const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
   if(!a)continue;
@@ -1063,7 +1063,198 @@ async function library(){
  let refreshing=false,wasRunning=false;async function refresh(){if(refreshing)return;refreshing=true;try{const j=await api('library/status','GET',undefined,true);const dot=document.querySelector('#games-scan-dot');if(dot)dot.hidden=!j.running;if(j.packages!==all.length||(wasRunning&&!j.running)){cats=await api('library','GET',undefined,true);unpack();if(!document.body.classList.contains('details-open'))draw()}wasRunning=j.running}catch(e){notify(e.message,true)}finally{refreshing=false}}
  await refresh();setInterval(refresh,2000);
 }
-async function login(){heading.textContent='Sign in';if(new URLSearchParams(location.search).has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');const form=el('form',undefined,'panel narrow');const user=field(form,'Administrator username','','text'),pass=field(form,'Password','','password');user.autocomplete='username';pass.autocomplete='current-password';const submit=el('button','Sign in','primary');form.append(submit);form.onsubmit=async e=>{e.preventDefault();try{const b=await api('auth/login','POST',{username:user.value,password:pass.value});csrf=b.csrf;if(new URLSearchParams(location.search).has('first')){try{await api('scan','POST',{force:false})}catch(e){if(!e.message.includes('already running'))throw e}}location.href='/admin'}catch(err){notify(err.message,true)}};content.append(form)}
+async function login(){
+ heading.textContent='Sign in';
+ const qs=new URLSearchParams(location.search);
+ const nextUrl=['/activate','/consoles','/library','/admin'].includes(qs.get('next'))?qs.get('next'):'/admin';
+ if(qs.has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');
+ if(qs.has('error'))notify('Sign-in failed: '+qs.get('error'),true);
+ let providers={users_enabled:false,google_enabled:false,allow_registration:false};
+ try{providers=await fetch('/api/v1/auth/providers').then(r=>r.json())}catch{}
+ const wrap=el('div',undefined,'panel narrow');
+ if(providers.google_enabled){
+  const gBtn=el('a','G  Continue with Google','google-btn');
+  gBtn.href='/api/v1/auth/google/start?next='+encodeURIComponent(nextUrl==='/admin'?'/consoles':nextUrl);
+  wrap.append(gBtn,el('div','or sign in with username / email','login-divider'));
+ }
+ const form=el('form');
+ const user=field(form,providers.users_enabled?'Username or email':'Administrator username','','text');
+ const pass=field(form,'Password','','password');
+ user.autocomplete='username';pass.autocomplete='current-password';
+ const submit=el('button','Sign in','primary');form.append(submit);
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  try{
+   const b=await api('auth/login','POST',{username:user.value,password:pass.value});
+   csrf=b.csrf;
+   if(qs.has('first')){try{await api('scan','POST',{force:false})}catch(e){if(!e.message.includes('already running'))throw e}}
+   location.href=nextUrl;
+  }catch(err){notify(err.message,true)}
+ };
+ wrap.append(form);
+ if(providers.allow_registration){
+  const regDet=el('details');regDet.style.marginTop='16px';
+  regDet.append(el('summary','Create a new user account'));
+  const regForm=el('form');
+  const rName=field(regForm,'Display name','','text');
+  const rEmail=field(regForm,'Email','','email');
+  const rPass=field(regForm,'Password (min 12 chars)','','password');
+  regForm.append(el('button','Create account','primary'));
+  regForm.onsubmit=async e=>{
+   e.preventDefault();
+   try{
+    const b=await api('auth/register','POST',{name:rName.value.trim(),email:rEmail.value.trim(),password:rPass.value});
+    csrf=b.csrf;
+    location.href=nextUrl==='/admin'?'/consoles':nextUrl;
+   }catch(err){notify(err.message,true)}
+  };
+  regDet.append(regForm);wrap.append(regDet);
+ }
+ content.append(wrap);
+}
+
+async function activatePage(){
+ setActiveNav('activate');
+ heading.textContent=t('nav.activate','Activate Console');
+ const session=await api('auth/session');csrf=session.csrf;
+ document.querySelector('#logout').hidden=false;
+ const card=el('form',undefined,'panel narrow activate-card');
+ card.append(
+  el('h2','Link your PS4 Console'),
+  el('p','Open Playarr on your PS4 → Options → Link Console / Account, then enter the 8-character code displayed on your TV.','muted')
+ );
+ const codeInput=field(card,'Pairing code (e.g. ABCD-1234)','','text');
+ codeInput.classList.add('code-input');codeInput.maxLength=9;codeInput.placeholder='ABCD-1234';codeInput.autocomplete='off';
+ codeInput.oninput=()=>{
+  const raw=codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);
+  codeInput.value=raw.length>4?raw.slice(0,4)+'-'+raw.slice(4):raw;
+ };
+ const devName=field(card,'Console nickname (optional)','Living Room PS4','text');
+ const btn=el('button','Link Console','primary');card.append(btn);
+ card.onsubmit=async e=>{
+  e.preventDefault();
+  try{
+   const res=await api('device/activate','POST',{code:codeInput.value.trim(),device_name:devName.value.trim()});
+   notify(`Console "${res.device_name}" linked! Your PS4 will confirm automatically within 5 seconds.`);
+   setTimeout(()=>{location.href='/consoles'},1500);
+  }catch(err){notify(err.message,true)}
+ };
+ content.append(card);
+}
+
+async function consolesPage(){
+ setActiveNav('consoles');
+ heading.textContent=t('nav.consoles','Consoles');
+ const session=await api('auth/session');csrf=session.csrf;
+ document.querySelector('#logout').hidden=false;
+ const bar=el('div',undefined,'row');bar.style.marginBottom='16px';
+ bar.append(
+  button('+ Link New Console',()=>{location.href='/activate'},'primary'),
+  button('⟳ Refresh',()=>{location.reload()})
+ );
+ content.append(bar);
+ const consoles=await api('consoles');
+ if(!consoles.length){
+  const empty=el('div',undefined,'panel');
+  empty.append(el('h2','No linked consoles yet'),el('p','Pair your PS4 using the pairing code in Playarr → Options → Link Console / Account, then activate it at /activate.','muted'));
+  content.append(empty);return;
+ }
+ const saveBadge=(st)=>{
+  const map={
+   synced:['Synced','save-badge synced'],
+   needs_backup:['Needs Backup','save-badge warn'],
+   remote_newer:['Cloud Newer','save-badge info'],
+   no_backup:['No Backup','save-badge none']
+  };
+  const [lbl,cls]=map[st]||[st,'save-badge none'];
+  return el('span',lbl,cls);
+ };
+ for(const con of consoles){
+  const card=el('div',undefined,'panel console-card');
+  const ch=el('div',undefined,'console-head');
+  const info=el('div');
+  info.append(el('h2',con.name||con.id));
+  const metaTxt=`ID: ${con.id} · Owner: ${con.user_email||con.user_id} · FW: ${con.firmware||'—'} · App: ${con.app_version||'—'} · Last seen: ${con.last_seen?new Date(con.last_seen).toLocaleString():'Never'}`;
+  info.append(el('p',metaTxt,'muted'));
+  const acts=el('div',undefined,'row-actions');
+  acts.append(el('span',`${con.installed_count||0} games`,'info-chip blue'));
+  if(con.needs_backup_count)acts.append(el('span',`${con.needs_backup_count} need backup`,'save-badge warn'));
+  acts.append(button('Unlink',async()=>{
+   if(!confirm(`Unlink console "${con.name||con.id}"?`))return;
+   await api('consoles?id='+encodeURIComponent(con.id),'DELETE');
+   notify('Console unlinked.');location.reload();
+  },'danger'));
+  ch.append(info,acts);card.append(ch);
+
+  const games=con.installed||[];
+  if(!games.length){
+   card.append(el('p','No installed games synced from this console yet.','muted'));
+  }else{
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>Game</th><th>Title ID</th><th>Version</th><th>Size</th><th>Save Status</th><th>Last Backup</th><th>Actions</th></tr></thead>';
+   const tb=el('tbody');
+   for(const g of games){
+    const tr=el('tr');
+    const tdSave=el('td');tdSave.append(saveBadge(g.backup_status));
+    if(g.save_size)tdSave.append(el('div',`${formatSize(g.save_size)} · ${g.save_files||0} files`,'pkg-path'));
+    const tdLast=el('td',g.last_backup_at?new Date(g.last_backup_at).toLocaleString():'—');
+    const tdAct=el('td');
+    const aw=el('div',undefined,'row-actions');
+    const uploadBtn=button('↑ Upload Save',()=>{
+     const inp=document.createElement('input');inp.type='file';
+     inp.onchange=async()=>{
+      if(!inp.files||!inp.files[0])return;
+      const fd=new FormData();
+      fd.append('title_id',g.title_id);fd.append('game_name',g.name||g.title_id);
+      fd.append('device_id',con.id);if(g.save_hash)fd.append('save_hash',g.save_hash);
+      if(g.save_updated_at)fd.append('source_modified_at',g.save_updated_at);
+      fd.append('file',inp.files[0]);
+      const r=await fetch('/api/v1/saves/upload',{method:'POST',headers:{'X-CSRF-Token':csrf},body:fd});
+      if(!r.ok){notify('Upload failed: '+(await r.text()),true);return;}
+      notify(`Save backup uploaded for ${g.name||g.title_id}!`);
+      location.reload();
+     };
+     inp.click();
+    },'icon-btn');
+    aw.append(uploadBtn);
+    if(g.backup_count>0){
+     aw.append(button(`Backups (${g.backup_count})`,async()=>{
+      const list=await api('saves?title_id='+encodeURIComponent(g.title_id));
+      const d=el('dialog',undefined,'hero-dialog inspect-dialog');
+      const dh=el('div',undefined,'inspect-head');
+      dh.append(el('h3',`${g.name||g.title_id} — Save Backups`),button('✕',()=>d.close(),'icon-btn'));
+      d.append(dh);
+      const db=el('div',undefined,'inspect-body');
+      const st=el('table',undefined,'sonarr-table');
+      st.innerHTML='<thead><tr><th>File</th><th>Uploaded</th><th>Size</th><th>Hash</th><th>Action</th></tr></thead>';
+      const stb=el('tbody');
+      for(const sv of list){
+       const sr=el('tr');
+       const da=el('td');const daw=el('div',undefined,'row-actions');
+       const dl=el('a','↓ Download','icon-btn');dl.href='/api/v1/saves/download?id='+encodeURIComponent(sv.id);
+       daw.append(dl,button('Delete',async()=>{
+        if(!confirm('Delete this save backup?'))return;
+        await api('saves?id='+encodeURIComponent(sv.id),'DELETE');
+        sr.remove();notify('Backup deleted.');
+       },'icon-btn'));
+       da.append(daw);
+       sr.append(el('td',sv.file_name),el('td',new Date(sv.uploaded_at).toLocaleString()),el('td',formatSize(sv.size)),el('td',(sv.save_hash||'').slice(0,12),'pkg-path'),da);
+       stb.append(sr);
+      }
+      st.append(stb);db.append(st);d.append(db);
+      d.onclick=e=>{if(e.target===d)d.close()};d.onclose=()=>d.remove();
+      document.body.append(d);d.showModal();
+     },'icon-btn'));
+    }
+    tdAct.append(aw);
+    tr.append(el('td',g.name||g.title_id),el('td',g.title_id),el('td',g.version||'—'),el('td',g.size?formatSize(g.size):'—'),tdSave,tdLast,tdAct);
+    tb.append(tr);
+   }
+   tbl.append(tb);card.append(tbl);
+  }
+  content.append(card);
+ }
+}
 function mappingEditor(parent,c){
  const wrap=el('div');parent.append(wrap);const rows=[];
  function add(m={id:'folder-'+Math.random().toString(36).slice(2,9),path:c.data_dir==='/data'?'/packages':'',category:'games',enabled:true}){
@@ -1366,7 +1557,7 @@ async function admin(){
  }
 
  const panel=el('div',undefined,'panel');
- let getGeneral=()=>({}),getAdmin=()=>c.admin,getScan=()=>c.scan,getMappings=()=>c.mappings,getIGDB=()=>c.igdb,saveUI=()=>{};
+ let getGeneral=()=>({}),getAdmin=()=>c.admin,getScan=()=>c.scan,getMappings=()=>c.mappings,getIGDB=()=>c.igdb,getUsers=()=>c.users||{enabled:false,allow_registration:false},saveUI=()=>{};
  if(tab==='folders'){
   panel.append(el('h2','Package Folders'));
   getMappings=mappingEditor(panel,c);
@@ -1386,6 +1577,33 @@ async function admin(){
   getGeneral=generalFields(panel,c);
   const secPanel=el('div',undefined,'panel');secPanel.append(el('h2','Security'));getAdmin=securityFields(secPanel,c);content.append(secPanel);
   const uiPanel=el('div',undefined,'panel');uiPanel.append(el('h2','UI Settings'));saveUI=uiSettingsFields(uiPanel);content.append(uiPanel);
+  const usersPanel=el('div',undefined,'panel');usersPanel.append(el('h2','Users, Google Sign-In & Console Pairing'));
+  const uCfg=c.users||{enabled:false,allow_registration:false};
+  const uEn=field(usersPanel,'Enable Multi-User System (consoles, /activate, cloud saves)',Boolean(uCfg.enabled),'checkbox');
+  const uReg=field(usersPanel,'Allow local email/password registration',Boolean(uCfg.allow_registration),'checkbox');
+  const gCID=field(usersPanel,'Google OAuth Client ID',uCfg.google_client_id||'','text','From Google Cloud Console → Credentials → OAuth 2.0 Client ID.');
+  const gCSec=field(usersPanel,'Google OAuth Client Secret','','password',session.google_secret_set?'Saved on server. Leave blank to keep existing secret.':'Paste Client Secret from Google Cloud Console.');
+  const defaultCB=(c.public_url||'').replace(/\/$/,'')+'/api/v1/auth/google/callback';
+  const gRedir=field(usersPanel,'Google Authorized Redirect URI',uCfg.google_redirect_url||defaultCB,'url','Must match Google Cloud Console exactly.');
+  const gHelp=el('details');
+  gHelp.append(el('summary','Google OAuth setup instructions'));
+  gHelp.append(el('pre',`1. Open https://console.cloud.google.com/apis/credentials\n2. Create / select a project and configure OAuth Consent Screen (External or Internal).\n3. Click "Create Credentials" → "OAuth client ID" → Application type: "Web application".\n4. Under "Authorized redirect URIs", add:\n   ${defaultCB}\n5. Copy Client ID and Client Secret into the fields above (or env vars PS4_GOOGLE_CLIENT_ID / PS4_GOOGLE_CLIENT_SECRET).\n6. Save Settings below, then users can click "Continue with Google" on /login and link consoles at /activate.`));
+  usersPanel.append(gHelp);
+  const uListWrap=el('div');uListWrap.style.marginTop='14px';
+  api('users').then(users=>{
+   if(!users.length){uListWrap.append(el('p','No user accounts registered yet.','muted'));return;}
+   const ut=el('table',undefined,'sonarr-table');ut.innerHTML='<thead><tr><th>User</th><th>Provider</th><th>Consoles</th><th>Action</th></tr></thead>';
+   const ub=el('tbody');
+   for(const u of users){
+    const ur=el('tr');
+    const ua=el('td');ua.append(button('Delete',async()=>{if(!confirm(`Delete user ${u.email}?`))return;await api('users?id='+encodeURIComponent(u.id),'DELETE');ur.remove();notify('User deleted.');},'icon-btn'));
+    ur.append(el('td',`${u.name} (${u.email})`),el('td',u.provider),el('td',String(u.consoles||0)),ua);ub.append(ur);
+   }
+   ut.append(ub);uListWrap.append(ut);
+  }).catch(()=>{});
+  usersPanel.append(uListWrap);
+  getUsers=()=>({enabled:uEn.checked,allow_registration:uReg.checked,google_client_id:gCID.value.trim(),google_client_secret:gCSec.value.trim(),google_redirect_url:gRedir.value.trim()});
+  content.append(usersPanel);
   const whPanel=el('div',undefined,'panel');whPanel.append(el('h2','Webhooks'));
   api('webhooks').then(wh=>{
    const whEn=field(whPanel,'Enable Webhook notifications',Boolean(wh.enabled),'checkbox');
@@ -1404,7 +1622,7 @@ async function admin(){
  saveBar.append(button('💾 '+t('settings.save','Save Changes'),async()=>{
   saveUI();
   await loadLang();
-  const next={...c,...getGeneral(),admin:getAdmin(),scan:getScan(),mappings:getMappings(),igdb:getIGDB()};
+  const next={...c,...getGeneral(),admin:getAdmin(),scan:getScan(),mappings:getMappings(),igdb:getIGDB(),users:getUsers()};
   if(tab==='general'){
    try{
     const b=await api('settings','PUT',next);
@@ -1424,4 +1642,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'||location.pathname==='/saves'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

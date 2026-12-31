@@ -39,9 +39,14 @@ var Version = "dev"
 var assets embed.FS
 
 type session struct {
-	CSRF    string
-	Expires time.Time
-	Setup   bool
+	CSRF     string
+	Expires  time.Time
+	Setup    bool
+	UserID   string
+	Email    string
+	Name     string
+	Role     string
+	Provider string
 }
 type attempt struct {
 	Count int
@@ -557,12 +562,12 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			fail(w, 405, "GET or HEAD required")
 			return
 		}
-		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/admin" {
+		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
 			c := a.Config()
-			if p == "/admin" {
+			if p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
 				s, ok := a.auth(r)
 				if !ok || s.Setup {
-					http.Redirect(w, r, "/login", 303)
+					http.Redirect(w, r, "/login?next="+url.QueryEscape(p), 303)
 					return
 				}
 			}
@@ -643,7 +648,7 @@ func (a *App) newSessionLocked(w http.ResponseWriter, r *http.Request, setup boo
 		delete(a.sessions, old.Value)
 	}
 	id := config.Token()
-	s := session{CSRF: config.Token(), Expires: time.Now().Add(12 * time.Hour), Setup: setup}
+	s := session{CSRF: config.Token(), Expires: time.Now().Add(12 * time.Hour), Setup: setup, UserID: "admin", Role: "admin", Name: a.cfg.Admin.Username, Provider: "admin"}
 	a.sessions[id] = s
 	http.SetCookie(w, &http.Cookie{Name: "ps4_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || strings.HasPrefix(a.cfg.PublicURL, "https://"), MaxAge: 43200})
 	return s
@@ -705,6 +710,42 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.consoleSync(w, r)
 		return
 	}
+	if route == "auth/providers" && r.Method == "GET" {
+		a.authProviders(w, r)
+		return
+	}
+	if route == "auth/google/start" && r.Method == "GET" {
+		a.googleOAuthStart(w, r)
+		return
+	}
+	if route == "auth/google/callback" && r.Method == "GET" {
+		a.googleOAuthCallback(w, r)
+		return
+	}
+	if route == "auth/register" && r.Method == "POST" {
+		a.registerUser(w, r)
+		return
+	}
+	if route == "device/code" && r.Method == "POST" {
+		a.deviceCode(w, r)
+		return
+	}
+	if route == "device/poll" && r.Method == "GET" {
+		a.devicePoll(w, r)
+		return
+	}
+	if route == "saves/upload" && r.Method == "POST" {
+		a.savesUpload(w, r)
+		return
+	}
+	if route == "saves/download" && (r.Method == "GET" || r.Method == "HEAD") {
+		a.savesDownload(w, r)
+		return
+	}
+	if route == "saves" {
+		a.savesListOrDelete(w, r)
+		return
+	}
 	if route == "auth/login" && r.Method == "POST" {
 		a.login(w, r)
 		return
@@ -720,7 +761,45 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "auth/session" && r.Method == "GET" {
 		c := a.Config()
-		jsonOut(w, 200, map[string]any{"csrf": s.CSRF, "setup": s.Setup, "config": c.Redacted(), "igdb_secret_set": c.IGDB.ClientSecret != ""})
+		userInfo := map[string]string{
+			"id": s.UserID, "email": s.Email, "name": s.Name, "role": s.Role, "provider": s.Provider,
+		}
+		resp := map[string]any{
+			"csrf": s.CSRF, "setup": s.Setup,
+			"user": userInfo,
+		}
+		if s.Role == "admin" || s.UserID == "" {
+			resp["config"] = c.Redacted()
+			resp["igdb_secret_set"] = c.IGDB.ClientSecret != ""
+			resp["google_secret_set"] = c.Users.GoogleClientSecret != ""
+		}
+		jsonOut(w, 200, resp)
+		return
+	}
+	if route == "auth/logout" && r.Method == "POST" {
+		a.mu.Lock()
+		if c, e := r.Cookie("ps4_session"); e == nil {
+			delete(a.sessions, c.Value)
+		}
+		a.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "ps4_session", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		jsonOut(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if route == "device/activate" {
+		a.deviceActivate(w, r, s)
+		return
+	}
+	if route == "consoles" {
+		a.consolesAPI(w, r, s)
+		return
+	}
+	if route == "users" {
+		if s.Role != "admin" && s.UserID != "" {
+			fail(w, 403, "admin access required")
+			return
+		}
+		a.usersAdmin(w, r)
 		return
 	}
 	if route == "setup" && r.Method == "PUT" && s.Setup {
@@ -733,6 +812,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Setup {
 		fail(w, 403, "complete setup first")
+		return
+	}
+	if s.Role != "admin" && s.UserID != "" {
+		fail(w, 403, "admin access required")
 		return
 	}
 	switch route {
@@ -782,17 +865,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			jsonOut(w, 200, map[string]bool{"is_excluded": *b.Excluded})
-			return
-		}
-	case "auth/logout":
-		if r.Method == "POST" {
-			a.mu.Lock()
-			if c, e := r.Cookie("ps4_session"); e == nil {
-				delete(a.sessions, c.Value)
-			}
-			a.mu.Unlock()
-			http.SetCookie(w, &http.Cookie{Name: "ps4_session", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-			jsonOut(w, 200, map[string]bool{"ok": true})
 			return
 		}
 	case "settings":
@@ -1073,6 +1145,22 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	c := a.cfg
 	a.mu.Unlock()
 	if !c.Configured || b.Username != c.Admin.Username || !config.Verify(c.Admin.Hash, b.Password) {
+		if c.Users.Enabled {
+			a.mu.Lock()
+			st := a.loadUsersStore()
+			a.mu.Unlock()
+			email := strings.ToLower(strings.TrimSpace(b.Username))
+			for _, u := range st.Users {
+				if u.Provider == "local" && strings.EqualFold(u.Email, email) && config.Verify(u.PasswordHash, b.Password) {
+					a.mu.Lock()
+					delete(a.attempts, ip)
+					s := a.newUserSessionLocked(w, r, u)
+					a.mu.Unlock()
+					jsonOut(w, 200, map[string]any{"csrf": s.CSRF, "role": u.Role})
+					return
+				}
+			}
+		}
 		fail(w, 401, "invalid credentials")
 		return
 	}
@@ -1127,6 +1215,9 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request, setup bool) {
 	}
 	if c.IGDB.ClientSecret == "" {
 		c.IGDB.ClientSecret = old.IGDB.ClientSecret
+	}
+	if c.Users.GoogleClientSecret == "" {
+		c.Users.GoogleClientSecret = old.Users.GoogleClientSecret
 	}
 	c.Configured = true
 	if e := c.Validate(); e != nil {
@@ -1392,23 +1483,88 @@ func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
 		fail(w, 405, "GET or POST required")
 		return
 	}
+	dev, hasDev := a.authDeviceBearer(r)
+	if a.Config().Users.Enabled && !hasDev {
+		fail(w, 401, "device token required; pair console via /activate")
+		return
+	}
 	var payload struct {
-		ConsoleID string              `json:"console_id"`
-		Installed []map[string]string `json:"installed"`
+		ConsoleID  string                `json:"console_id"`
+		Name       string                `json:"name"`
+		Firmware   string                `json:"firmware"`
+		AppVersion string                `json:"app_version"`
+		Installed  []InstalledGameRecord `json:"installed"`
 	}
 	if !decode(w, r, &payload) {
 		return
 	}
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	consoleID := payload.ConsoleID
+	if hasDev {
+		consoleID = dev.ID
+		a.mu.Lock()
+		st := a.loadUsersStore()
+		for i := range st.Devices {
+			if st.Devices[i].ID == dev.ID {
+				if payload.Name != "" {
+					st.Devices[i].Name = payload.Name
+				}
+				if payload.Firmware != "" {
+					st.Devices[i].Firmware = payload.Firmware
+				}
+				if payload.AppVersion != "" {
+					st.Devices[i].AppVersion = payload.AppVersion
+				}
+				st.Devices[i].Installed = payload.Installed
+				st.Devices[i].LastSeen = nowStr
+				break
+			}
+		}
+		_ = a.saveUsersStore(st)
+		a.mu.Unlock()
+	} else if consoleID != "" && config.SafeName.MatchString(consoleID) {
+		// Legacy / single-user mode: also record under admin so /consoles shows it immediately.
+		a.mu.Lock()
+		st := a.loadUsersStore()
+		found := false
+		for i := range st.Devices {
+			if st.Devices[i].ID == consoleID {
+				st.Devices[i].Installed = payload.Installed
+				st.Devices[i].LastSeen = nowStr
+				if payload.Firmware != "" {
+					st.Devices[i].Firmware = payload.Firmware
+				}
+				if payload.AppVersion != "" {
+					st.Devices[i].AppVersion = payload.AppVersion
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			name := payload.Name
+			if name == "" {
+				name = consoleID
+			}
+			st.Devices = append(st.Devices, DeviceRecord{
+				ID: consoleID, Name: name, UserID: "admin",
+				Firmware: payload.Firmware, AppVersion: payload.AppVersion,
+				LastSeen: nowStr, Installed: payload.Installed,
+			})
+		}
+		_ = a.saveUsersStore(st)
+		a.mu.Unlock()
+	}
 	record := map[string]any{
-		"console_id": payload.ConsoleID,
+		"console_id": consoleID,
 		"installed":  payload.Installed,
-		"updated_at": time.Now().UTC().Format(time.RFC3339),
+		"updated_at": nowStr,
 	}
 	if err := storage.JSON(path, record); err != nil {
 		fail(w, 500, "sync save failed")
 		return
 	}
-	jsonOut(w, 200, map[string]string{"status": "synced"})
+	jsonOut(w, 200, map[string]string{"status": "synced", "console_id": consoleID})
 }
 
 func (a *App) backups(w http.ResponseWriter, r *http.Request) {

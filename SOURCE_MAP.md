@@ -70,6 +70,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/ui/lang/ro.json`
 - `internal/server/ui/playarr-icon.png`
 - `internal/server/ui/style.css`
+- `internal/server/users.go`
+- `internal/server/users_test.go`
 - `internal/storage/lock.go`
 - `internal/storage/lock_other.go`
 - `internal/storage/lock_test.go`

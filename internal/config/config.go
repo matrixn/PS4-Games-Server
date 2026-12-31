@@ -45,19 +45,27 @@ type IGDB struct {
 	NegativeDays int    `json:"negative_days"`
 	IntervalMS   int    `json:"interval_ms"`
 }
+type UsersConfig struct {
+	Enabled            bool   `json:"enabled"`
+	AllowRegistration  bool   `json:"allow_registration"`
+	GoogleClientID     string `json:"google_client_id,omitempty"`
+	GoogleClientSecret string `json:"google_client_secret,omitempty"`
+	GoogleRedirectURL  string `json:"google_redirect_url,omitempty"`
+}
 type Config struct {
-	Version        int       `json:"version"`
-	Configured     bool      `json:"configured"`
-	Listen         string    `json:"listen"`
-	DownloadListen string    `json:"download_listen"`
-	PublicURL      string    `json:"public_url"`
-	DownloadURL    string    `json:"download_url"`
-	DataDir        string    `json:"data_dir"`
-	Background     string    `json:"background"`
-	Mappings       []Mapping `json:"mappings"`
-	Scan           Scan      `json:"scan"`
-	Admin          Admin     `json:"admin"`
-	IGDB           IGDB      `json:"igdb"`
+	Version        int         `json:"version"`
+	Configured     bool        `json:"configured"`
+	Listen         string      `json:"listen"`
+	DownloadListen string      `json:"download_listen"`
+	PublicURL      string      `json:"public_url"`
+	DownloadURL    string      `json:"download_url"`
+	DataDir        string      `json:"data_dir"`
+	Background     string      `json:"background"`
+	Mappings       []Mapping   `json:"mappings"`
+	Scan           Scan        `json:"scan"`
+	Admin          Admin       `json:"admin"`
+	IGDB           IGDB        `json:"igdb"`
+	Users          UsersConfig `json:"users"`
 }
 
 func Defaults() Config {
@@ -68,7 +76,7 @@ var SafeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$`)
 
 // Nonempty network settings override JSON. Other settings seed missing keys only.
 var Env = map[string]string{
-	"PS4_LISTEN": "listen", "PS4_DOWNLOAD_LISTEN": "download_listen", "PS4_PUBLIC_URL": "public_url", "PS4_DOWNLOAD_URL": "download_url", "PS4_DATA_DIR": "data_dir", "PS4_BACKGROUND": "background", "PS4_MAPPINGS": "mappings", "PS4_SCAN_STARTUP": "scan.startup", "PS4_SCAN_INTERVAL_MINUTES": "scan.interval_minutes", "PS4_ADMIN_USERNAME": "admin.username", "PS4_ADMIN_PASSWORD": "admin.password", "PS4_IGDB_ENABLED": "igdb.enabled", "PS4_IGDB_CLIENT_ID": "igdb.client_id", "PS4_IGDB_CLIENT_SECRET": "igdb.client_secret", "PS4_IGDB_POSITIVE_DAYS": "igdb.positive_days", "PS4_IGDB_NEGATIVE_DAYS": "igdb.negative_days", "PS4_IGDB_INTERVAL_MS": "igdb.interval_ms",
+	"PS4_LISTEN": "listen", "PS4_DOWNLOAD_LISTEN": "download_listen", "PS4_PUBLIC_URL": "public_url", "PS4_DOWNLOAD_URL": "download_url", "PS4_DATA_DIR": "data_dir", "PS4_BACKGROUND": "background", "PS4_MAPPINGS": "mappings", "PS4_SCAN_STARTUP": "scan.startup", "PS4_SCAN_INTERVAL_MINUTES": "scan.interval_minutes", "PS4_ADMIN_USERNAME": "admin.username", "PS4_ADMIN_PASSWORD": "admin.password", "PS4_IGDB_ENABLED": "igdb.enabled", "PS4_IGDB_CLIENT_ID": "igdb.client_id", "PS4_IGDB_CLIENT_SECRET": "igdb.client_secret", "PS4_IGDB_POSITIVE_DAYS": "igdb.positive_days", "PS4_IGDB_NEGATIVE_DAYS": "igdb.negative_days", "PS4_IGDB_INTERVAL_MS": "igdb.interval_ms", "PS4_USERS_ENABLED": "users.enabled", "PS4_USERS_ALLOW_REGISTRATION": "users.allow_registration", "PS4_GOOGLE_CLIENT_ID": "users.google_client_id", "PS4_GOOGLE_CLIENT_SECRET": "users.google_client_secret", "PS4_GOOGLE_REDIRECT_URL": "users.google_redirect_url",
 }
 
 func Load(path string, seed bool) (Config, error) {
@@ -327,6 +335,7 @@ func (c Config) Redacted() Config {
 	c.Admin.Hash = ""
 	c.Admin.Password = ""
 	c.IGDB.ClientSecret = ""
+	c.Users.GoogleClientSecret = ""
 	return c
 }
 func (c Config) Downloads() string {

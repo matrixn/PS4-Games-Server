@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.42
+
+- Add opt-in multi-user system toggled by admin in **Settings → General → Users, Google Sign-In & Console Pairing** (`users.enabled`, `users.allow_registration`).
+- Add **Google OAuth2 Sign-In** (`/api/v1/auth/providers`, `/api/v1/auth/google/start`, `/api/v1/auth/google/callback`) plus local email/password registration and login (`POST /api/v1/auth/register`).
+- Add PS4 **device-code pairing flow** (`/activate`, `POST /api/v1/device/code`, `GET /api/v1/device/poll`, `POST /api/v1/device/activate`) issuing scoped `ps4_dev_...` Bearer tokens stored hashed in `users.json`.
+- Upgrade `POST /api/v1/console/sync` to accept Bearer device tokens (and keep legacy single-user mode working when `users.enabled=false`).
+- Add **`/consoles`** page showing linked consoles, live installed games, save backup sync status (`synced`, `needs_backup`, `remote_newer`, `no_backup`), last backup date, and upload/download/delete backup management (`GET/DELETE /api/v1/saves`, `POST /api/v1/saves/upload`, `GET /api/v1/saves/download`).
+- Guard admin-only API routes and redact server config for non-admin sessions.
+- Add end-to-end tests covering pairing, isolation, sync, and save backups (`internal/server/users_test.go`).
+
 ## 0.2.41
 
 - Extend `ps4.Parse()` (`internal/ps4/pkg.go`) to read extended plaintext CNT/SFO metadata without decryption: `TITLE_00..TITLE_30` localized titles & languages, `PUBTOOLINFO` (`build_date`, `sdk_version`), `PARENTAL_LEVEL`, `APP_TYPE`, `ATTRIBUTE`, `entry_names` (`0x0200`), `pic0.png`/`pic1.png` flags, and `changeinfo/changeinfo*.xml` patch notes.
