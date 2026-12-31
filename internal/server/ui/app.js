@@ -1441,7 +1441,7 @@ function applyRoleChrome(session){
  scheduleSessionExpiry(session);
  renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
- for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','logs','users','settings-gear']){
+ for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','audit','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;
  }
@@ -1763,11 +1763,114 @@ function securityFields(parent,c){
 async function admin(){
  const tab=new URLSearchParams(location.search).get('tab')||'status';
  setActiveNav(tab);
- const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',logs:'System Logs',users:'Users & Administrators'};
+ const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',logs:'System Logs',users:'Users & Administrators'};
  heading.textContent=titles[tab]||'Settings';
  let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);applyRoleChrome(session);document.querySelector('#logout').hidden=false;
  if(session.user&&session.user.role&&session.user.role!=='admin'){
   content.append(el('div','Administrator access is required for this section.','panel error'));
+  return;
+ }
+
+ if(tab==='audit'){
+  const top=el('div',undefined,'row');top.style.marginBottom='16px';
+  const kpiWrap=el('div',undefined,'stats');kpiWrap.style.marginBottom='16px';
+  const body=el('div');
+  const copyBtn=p=>button('Copy Path',async()=>{try{await navigator.clipboard.writeText(p);notify('Copied path.')}catch{}},'icon-btn');
+  async function loadAudit(verify){
+   body.replaceChildren(el('p',verify?'Verifying PKG headers on disk…':'Analyzing library…','muted'));
+   const data=await api('audit'+(verify?'?verify=1':''),'GET',undefined,true);
+   const s=data.summary||{};const d=data.disk_usage||{};
+   kpiWrap.replaceChildren();
+   for(const [v,lbl] of [
+    [s.total_packages||0,'total packages'],
+    [s.duplicate_groups||0,'duplicate groups'],
+    [s.superseded_updates||0,'old update sets'],
+    [s.orphan_count||0,'orphan updates/DLC'],
+    [s.verified_headers?(s.corrupt_count||0):'—','corrupt / missing'],
+    [formatSize(s.reclaimable_bytes||0),'reclaimable space']
+   ]){
+    const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',lbl));kpiWrap.append(st);
+   }
+   body.replaceChildren();
+   // Disk usage breakdown
+   const diskPanel=el('div',undefined,'panel');diskPanel.append(el('h2','Storage Breakdown'));
+   const dGrid=el('div',undefined,'stats');
+   for(const [b,lbl] of [[d.library_bytes,'PKG Library'],[d.media_streams_bytes,'HLS Video Cache'],[d.saves_bytes,'Cloud Saves'],[d.client_pkg_bytes,'Client PKG Mirror']]){
+    const st=el('div',undefined,'stat');st.append(el('strong',formatSize(b||0)),el('span',lbl));dGrid.append(st);
+   }
+   diskPanel.append(dGrid);body.append(diskPanel);
+
+   // Integrity Issues
+   const intPanel=el('div',undefined,'panel');intPanel.append(el('h2','Integrity Check (PKG Headers)'));
+   const issues=data.integrity_issues||[];
+   if(!s.verified_headers){
+    intPanel.append(el('p','Click "Verify PKG Headers" above to check magic bytes (\\x7fCNT), file existence, and exact size on disk.','muted'));
+   }else if(!issues.length){
+    intPanel.append(el('p','All packages passed header and size verification.','success'));
+   }else{
+    const tbl=el('table',undefined,'sonarr-table');tbl.innerHTML='<thead><tr><th>Title</th><th>Issue</th><th>Size</th><th>Path</th></tr></thead>';
+    const tb=el('tbody');
+    for(const it of issues){
+     const tr=el('tr');const tdP=el('td');tdP.append(el('div',it.path,'pkg-path'),copyBtn(it.path));
+     tr.append(el('td',`${it.name} (${it.title_id||'—'})`),el('td',it.issue),el('td',formatSize(it.size||0)),tdP);tb.append(tr);
+    }
+    tbl.append(tb);intPanel.append(tbl);
+   }
+   body.append(intPanel);
+
+   // Duplicates
+   const dupPanel=el('div',undefined,'panel');dupPanel.append(el('h2','Duplicate Packages'));
+   const dups=data.duplicates||[];
+   if(!dups.length){dupPanel.append(el('p','No duplicate packages detected.','muted'));}
+   else{
+    const tbl=el('table',undefined,'sonarr-table');tbl.innerHTML='<thead><tr><th>Title</th><th>Type / Ver</th><th>Reclaimable</th><th>Files</th></tr></thead>';
+    const tb=el('tbody');
+    for(const g of dups){
+     const tr=el('tr');const tdF=el('td');
+     for(const f of g.files){const row=el('div');row.style.marginBottom='4px';row.append(el('span',`${formatSize(f.size)} · `,'muted'),el('span',f.path,'pkg-path'),document.createTextNode(' '),copyBtn(f.path));tdF.append(row)}
+     tr.append(el('td',`${g.name} (${g.title_id})`),el('td',`${g.type} / ${g.version||'—'}`),el('td',formatSize(g.reclaimable_bytes)),tdF);tb.append(tr);
+    }
+    tbl.append(tb);dupPanel.append(tbl);
+   }
+   body.append(dupPanel);
+
+   // Superseded Updates
+   const updPanel=el('div',undefined,'panel');updPanel.append(el('h2','Superseded (Older) Updates'));
+   const sups=data.superseded_updates||[];
+   if(!sups.length){updPanel.append(el('p','No older superseded updates found.','muted'));}
+   else{
+    const tbl=el('table',undefined,'sonarr-table');tbl.innerHTML='<thead><tr><th>Game</th><th>Latest</th><th>Reclaimable</th><th>Older Files</th></tr></thead>';
+    const tb=el('tbody');
+    for(const u of sups){
+     const tr=el('tr');const tdF=el('td');
+     for(const f of u.older_updates){const row=el('div');row.style.marginBottom='4px';row.append(el('span',`v${f.version} (${formatSize(f.size)}) · `,'muted'),el('span',f.path,'pkg-path'),document.createTextNode(' '),copyBtn(f.path));tdF.append(row)}
+     tr.append(el('td',`${u.name} (${u.title_id})`),el('td',`v${u.latest_version}`),el('td',formatSize(u.reclaimable_bytes)),tdF);tb.append(tr);
+    }
+    tbl.append(tb);updPanel.append(tbl);
+   }
+   body.append(updPanel);
+
+   // Orphans
+   const orpPanel=el('div',undefined,'panel');orpPanel.append(el('h2','Orphan Updates & DLC (No Base Game)'));
+   const orps=data.orphans||[];
+   if(!orps.length){orpPanel.append(el('p','Every update and DLC matches a base game in your library.','muted'));}
+   else{
+    const tbl=el('table',undefined,'sonarr-table');tbl.innerHTML='<thead><tr><th>Name</th><th>Title ID</th><th>Type / Ver</th><th>Size</th><th>Path</th></tr></thead>';
+    const tb=el('tbody');
+    for(const o of orps){
+     const tr=el('tr');const tdP=el('td');tdP.append(el('div',o.path,'pkg-path'),copyBtn(o.path));
+     tr.append(el('td',o.name),el('td',o.title_id),el('td',`${o.type} / ${o.version||'—'}`),el('td',formatSize(o.size)),tdP);tb.append(tr);
+    }
+    tbl.append(tb);orpPanel.append(tbl);
+   }
+   body.append(orpPanel);
+  }
+  top.append(
+   button('Refresh Audit',()=>loadAudit(false)),
+   button('Verify PKG Headers on Disk',()=>loadAudit(true),'primary')
+  );
+  content.append(top,kpiWrap,body);
+  await loadAudit(false);
   return;
  }
 

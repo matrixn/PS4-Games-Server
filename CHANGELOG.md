@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.56
+
+- Add **Library Audit & PKG Health** (`GET /api/v1/audit`, admin-only, `internal/server/audit.go`) and dedicated **System → Audit** tab:
+  - Detects **duplicate packages**, **older superseded updates** (keeping the highest version per `TITLE_ID`), and **orphan updates/DLC** (missing base game) with total **reclaimable disk space**.
+  - On-demand **Verify PKG Headers on Disk** (`?verify=1`) checking file existence, exact byte size, and `\x7fCNT` magic bytes.
+  - Shows **Storage Breakdown** across PKG library, HLS video cache, cloud save backups, and mirrored client `.pkg`.
+  - One-click **Copy Path** buttons on every flagged file.
+
 ## 0.2.55
 
 - Add direct public URL links to **Sign In** (`/login`) and **Register** (`/login?tab=register`) on `/guide`: in the top bar, as a clickable Server URL inside the release card, and in a dedicated multilingual bottom CTA card (`Ready to play?`) after Step 5.

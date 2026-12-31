@@ -1007,6 +1007,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, map[string]any{"scan": a.Engine().Status(), "packages": len(a.Engine().Snapshot()), "restart_required": restart})
 			return
 		}
+	case "audit":
+		a.auditAPI(w, r)
+		return
 	case "logs":
 		if r.Method == "GET" {
 			jsonOut(w, 200, a.Engine().Logs())

@@ -58,6 +58,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/scanner/scanner.go`
 - `internal/scanner/scanner_test.go`
 - `internal/scanner/testdata/catalog.golden.json`
+- `internal/server/audit.go`
+- `internal/server/audit_test.go`
 - `internal/server/captcha.go`
 - `internal/server/client_release.go`
 - `internal/server/client_release_test.go`
