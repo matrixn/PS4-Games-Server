@@ -745,6 +745,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.googleOAuthCallback(w, r)
 		return
 	}
+	if route == "email/google/callback" && r.Method == "GET" {
+		a.emailGoogleCallback(w, r)
+		return
+	}
 	if route == "auth/register" && r.Method == "POST" {
 		a.registerUser(w, r)
 		return
@@ -840,6 +844,22 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Role != "admin" && s.UserID != "" {
 		fail(w, 403, "admin access required")
+		return
+	}
+	if route == "email" {
+		a.emailAPI(w, r)
+		return
+	}
+	if route == "email/google/start" && r.Method == "GET" {
+		a.emailGoogleStart(w, r)
+		return
+	}
+	if route == "email/google/disconnect" && r.Method == "POST" {
+		a.emailGoogleDisconnect(w, r)
+		return
+	}
+	if route == "email/test" && r.Method == "POST" {
+		a.emailTest(w, r)
 		return
 	}
 	switch route {
@@ -1624,7 +1644,7 @@ func (a *App) backups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bundle := map[string]any{"created_at": time.Now().UTC().Format(time.RFC3339), "version": Version}
-	for _, name := range []string{"taxonomy.json", "favorites.json", "exclusions.json", "metadata-overrides.json", "webhooks.json", "console-sync.json"} {
+	for _, name := range []string{"taxonomy.json", "favorites.json", "exclusions.json", "metadata-overrides.json", "webhooks.json", "email.json", "console-sync.json"} {
 		if b, err := os.ReadFile(filepath.Join(dataDir, name)); err == nil {
 			var parsed any
 			if json.Unmarshal(b, &parsed) == nil {

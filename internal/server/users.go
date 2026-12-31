@@ -304,6 +304,7 @@ func (a *App) googleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		})
 		found = &st.Users[len(st.Users)-1]
+		a.notifyEmailEvent("new_user", "Playarr: New Google User", fmt.Sprintf("A new user signed in with Google:\n\nName: %s\nEmail: %s", info.Name, email))
 	}
 	user := *found
 	_ = a.saveUsersStore(st)
@@ -376,6 +377,7 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := a.newUserSessionLocked(w, r, u)
+	a.notifyEmailEvent("new_user", "Playarr: New Local User", fmt.Sprintf("A new local account was registered:\n\nName: %s\nEmail: %s", u.Name, u.Email))
 	jsonOut(w, 201, map[string]any{"csrf": s.CSRF, "user": map[string]string{"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role}})
 }
 
@@ -744,6 +746,7 @@ func (a *App) deviceActivate(w http.ResponseWriter, r *http.Request, s session) 
 		"device_id":   pc.DeviceID,
 		"device_name": devName,
 	})
+	a.notifyEmailEvent("console_paired", "Playarr: PS4 Console Paired", fmt.Sprintf("Console %s (%s) was paired by %s (%s).", devName, pc.DeviceID, s.Name, s.Email))
 }
 
 func (a *App) authDeviceBearer(r *http.Request) (DeviceRecord, bool) {
@@ -1077,6 +1080,7 @@ func (a *App) savesUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, 201, rec)
+	a.notifyEmailEvent("save_backup", "Playarr: Save Backup Uploaded", fmt.Sprintf("Save backup uploaded for %s (%s)\nFile: %s\nSize: %d bytes\nDevice: %s", rec.GameName, rec.TitleID, rec.FileName, rec.Size, rec.DeviceID))
 }
 
 func (a *App) savesDownload(w http.ResponseWriter, r *http.Request) {

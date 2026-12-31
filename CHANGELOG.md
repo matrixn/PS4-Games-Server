@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.47
+
+- Add **Email Notifications** (`internal/server/email.go`) supporting both **Gmail OAuth2** (`Connect Gmail Account` button in Admin Settings allowing a separate sender Gmail account via Gmail REST API `gmail.send` over HTTPS, zero SMTP ports needed) and **SMTP / App Password** fallback.
+- Add admin-only endpoints: `GET/PUT /api/v1/email`, `GET /api/v1/email/google/start`, `GET /api/v1/email/google/callback`, `POST /api/v1/email/google/disconnect`, and `POST /api/v1/email/test`.
+- Trigger async email notifications (when enabled) on console pairing (`/activate`), save backup uploads, and new user registrations.
+- Include `email.json` in server backups and redact `gmail_refresh_token` / `smtp_password` from API responses.
+- Add unit tests covering secret redaction, disconnect, and UTF-8 MIME formatting (`internal/server/email_test.go`).
+
 ## 0.2.46
 
 - Redesign `/login` as a centered glassmorphic card over an animated floating game-cover backdrop (`GET /api/v1/auth/wallpapers`, falling back to glowing orbs when empty) with the Playarr icon and wordmark.

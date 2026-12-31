@@ -1896,6 +1896,58 @@ async function admin(){
    whPanel.append(whRow);
   }).catch(()=>{});
   content.append(whPanel);
+  const emPanel=el('div',undefined,'panel');emPanel.append(el('h2','Email Notifications (Gmail OAuth2 / SMTP)'));
+  const eqs=new URLSearchParams(location.search);
+  if(eqs.get('email')==='connected')notify('Gmail account connected successfully for sending emails!');
+  if(eqs.has('email_err'))notify('Gmail connection failed: '+eqs.get('email_err'),true);
+  api('email').then(em=>{
+   const emEn=field(emPanel,'Enable Email Notifications',Boolean(em.enabled),'checkbox');
+   const modeLbl=el('label','Sending method');const modeSel=el('select');
+   for(const [v,lbl] of [['gmail_oauth','Gmail OAuth2 (Connect any Google account)'],['smtp','SMTP / Gmail App Password']]){const o=el('option',lbl);o.value=v;if(em.mode===v)o.selected=true;modeSel.append(o)}
+   modeLbl.append(modeSel);emPanel.append(modeLbl);
+
+   const gBox=el('div');gBox.style.margin='12px 0';
+   const gStatus=el('p',em.gmail_connected?`Connected sender: ${em.sender_email||'Gmail account'}`:'No Gmail account connected yet.',em.gmail_connected?'success':'muted');
+   const gBtns=el('div',undefined,'row-actions');
+   const connBtn=el('a','G  Connect Gmail Account','google-btn');connBtn.style.width='auto';connBtn.href='/api/v1/email/google/start';
+   if(!em.google_oauth_ready){connBtn.style.opacity='0.5';connBtn.onclick=e=>{e.preventDefault();notify('Save Google Client ID and Client Secret in Users settings above first.',true)}}
+   gBtns.append(connBtn);
+   if(em.gmail_connected){
+    gBtns.append(button('Disconnect',async()=>{await api('email/google/disconnect','POST',{});notify('Gmail account disconnected.');location.reload()},'icon-btn'));
+   }
+   const gGuide=el('details');gGuide.append(el('summary','Gmail API OAuth setup instructions'));
+   gGuide.append(el('pre',`1. In Google Cloud Console, enable "Gmail API" (APIs & Services → Library).\n2. In your OAuth 2.0 Client ID, add this Authorized Redirect URI:\n   ${em.google_redirect_url||''}\n3. Add the sender Gmail account under OAuth Consent Screen → Test users (or publish app to Production so refresh token does not expire after 7 days).\n4. Click "Connect Gmail Account" above and select ANY Gmail account you want Playarr to send from.`));
+   gBox.append(gStatus,gBtns,gGuide);
+
+   const sBox=el('div');sBox.style.margin='12px 0';
+   const sHost=field(sBox,'SMTP Host',em.smtp_host||'smtp.gmail.com','text');
+   const sPort=field(sBox,'SMTP Port',em.smtp_port||587,'number');
+   const sUser=field(sBox,'SMTP Username / Gmail',em.smtp_user||'','text');
+   const sPass=field(sBox,'SMTP Password / App Password','','password',em.smtp_password_set?'Saved on server. Leave blank to keep existing.':'Use a 16-char Google App Password.');
+   const syncMode=()=>{gBox.hidden=modeSel.value!=='gmail_oauth';sBox.hidden=modeSel.value!=='smtp'};
+   modeSel.onchange=syncMode;syncMode();
+
+   const emTo=field(emPanel,'Admin recipient email(s) (comma-separated)',em.admin_recipients||'','text','Receives alerts for paired consoles, save backups, and new users.');
+   const evRow=el('div',undefined,'row');
+   const evPair=field(evRow,'Console paired',Boolean(em.notify_console_paired),'checkbox');
+   const evSave=field(evRow,'Save backup uploaded',Boolean(em.notify_save_backup),'checkbox');
+   const evUser=field(evRow,'New user registered',Boolean(em.notify_new_user),'checkbox');
+   const emActs=el('div',undefined,'row');
+   emActs.append(
+    button('Save Email Settings',async()=>{
+     await api('email','PUT',{enabled:emEn.checked,mode:modeSel.value,sender_email:sUser.value.trim(),admin_recipients:emTo.value.trim(),smtp_host:sHost.value.trim(),smtp_port:Number(sPort.value)||587,smtp_user:sUser.value.trim(),smtp_password:sPass.value,notify_console_paired:evPair.checked,notify_save_backup:evSave.checked,notify_new_user:evUser.checked});
+     notify('Email notification settings saved.');
+    },'primary'),
+    button('Send Test Email',async()=>{
+     const to=prompt('Send test email to:',emTo.value.trim()||em.sender_email||'');
+     if(to===null)return;
+     const res=await api('email/test','POST',{to:to.trim()});
+     notify(`Test email sent to ${res.to}!`);
+    })
+   );
+   emPanel.append(gBox,sBox,emTo,evRow,emActs);
+  }).catch(()=>{});
+  content.append(emPanel);
  }
  const saveBar=el('div',undefined,'settings-toolbar');
  saveBar.append(el('span','Changes apply to this settings page.','settings-toolbar-info'));
