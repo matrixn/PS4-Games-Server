@@ -69,13 +69,19 @@ func assignVerificationLocked(u *UserRecord, setGrace bool) (code, token string)
 func (a *App) sendActivationEmailAsync(name, email, code, token string, daysLeft int) {
 	go func() {
 		ec := a.loadEmailConfig()
-		if !ec.Enabled || !strings.Contains(email, "@") {
+		if !ec.Enabled {
+			a.Engine().Log("Email skipped (activation -> " + email + "): email notifications disabled")
+			return
+		}
+		if !strings.Contains(email, "@") {
 			return
 		}
 		pub := strings.TrimRight(a.Config().PublicURL, "/")
 		subj, txt, htmlBody := renderActivationEmail(name, email, code, pub+"/verify?token="+token, pub+"/recovery", daysLeft)
 		if err := a.sendEmailHTML(email, subj, txt, htmlBody); err != nil {
-			a.Engine().Log("Activation email failed for " + email + ": " + err.Error())
+			a.Engine().Log("Email FAILED (activation -> " + email + "): " + err.Error())
+		} else {
+			a.Engine().Log("Email sent (activation -> " + email + ")")
 		}
 	}()
 }

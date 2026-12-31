@@ -325,8 +325,11 @@ func (a *App) googleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	a.newUserSessionLocked(w, r, user)
 	a.mu.Unlock()
 	if isNewGoogle {
+		a.Engine().Log("New Google user registered: " + user.Email)
 		a.notifyNewUserEmail(user.Name, user.Email, "Google", totalUsers)
 		a.sendActivationEmailAsync(user.Name, user.Email, actCode, actToken, 7)
+	} else {
+		a.Engine().Log("Existing Google user signed in: " + user.Email)
 	}
 
 	nextURL := "/consoles"

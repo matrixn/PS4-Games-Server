@@ -627,15 +627,28 @@ func (a *App) notifyErrorAlert(source, title, detail, stack string) {
 func (a *App) notifyNewUserEmail(name, email, provider string, totalUsers int) {
 	go func() {
 		ec := a.loadEmailConfig()
-		if !ec.Enabled || !ec.NotifyNewUser {
+		if !ec.Enabled {
+			a.Engine().Log("Email skipped (new_user): email notifications disabled")
+			return
+		}
+		if !ec.NotifyNewUser {
+			a.Engine().Log("Email skipped (new_user): notify_new_user is off")
 			return
 		}
 		subj, txt, htmlBody := renderNewUserEmail(name, email, provider, totalUsers)
-		if ec.AdminRecipients != "" {
-			_ = a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody)
+		if ec.AdminRecipients == "" {
+			a.Engine().Log("Email skipped (new_user -> admin): admin_recipients is empty")
+		} else if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (new_user -> admin " + ec.AdminRecipients + "): " + err.Error())
+		} else {
+			a.Engine().Log("Email sent (new_user -> admin " + ec.AdminRecipients + "): " + email)
 		}
 		if strings.Contains(email, "@") && !strings.EqualFold(email, ec.AdminRecipients) {
-			_ = a.sendEmailHTML(email, "Welcome to Playarr — "+name, txt, htmlBody)
+			if err := a.sendEmailHTML(email, "Welcome to Playarr — "+name, txt, htmlBody); err != nil {
+				a.Engine().Log("Email FAILED (welcome -> " + email + "): " + err.Error())
+			} else {
+				a.Engine().Log("Email sent (welcome -> " + email + ")")
+			}
 		}
 	}()
 }
@@ -643,15 +656,28 @@ func (a *App) notifyNewUserEmail(name, email, provider string, totalUsers int) {
 func (a *App) notifyConsolePairedEmail(deviceName, deviceID, userName, userEmail string, userCount, totalCount int) {
 	go func() {
 		ec := a.loadEmailConfig()
-		if !ec.Enabled || !ec.NotifyConsolePaired {
+		if !ec.Enabled {
+			a.Engine().Log("Email skipped (console_paired): email notifications disabled")
+			return
+		}
+		if !ec.NotifyConsolePaired {
+			a.Engine().Log("Email skipped (console_paired): notify_console_paired is off")
 			return
 		}
 		subj, txt, htmlBody := renderConsolePairedEmail(deviceName, deviceID, userName, userEmail, userCount, totalCount)
-		if ec.AdminRecipients != "" {
-			_ = a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody)
+		if ec.AdminRecipients == "" {
+			a.Engine().Log("Email skipped (console_paired -> admin): admin_recipients is empty")
+		} else if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (console_paired -> admin " + ec.AdminRecipients + "): " + err.Error())
+		} else {
+			a.Engine().Log("Email sent (console_paired -> admin " + ec.AdminRecipients + "): " + deviceID)
 		}
 		if strings.Contains(userEmail, "@") && !strings.EqualFold(userEmail, ec.AdminRecipients) {
-			_ = a.sendEmailHTML(userEmail, subj, txt, htmlBody)
+			if err := a.sendEmailHTML(userEmail, subj, txt, htmlBody); err != nil {
+				a.Engine().Log("Email FAILED (console_paired -> " + userEmail + "): " + err.Error())
+			} else {
+				a.Engine().Log("Email sent (console_paired -> " + userEmail + "): " + deviceID)
+			}
 		}
 	}()
 }

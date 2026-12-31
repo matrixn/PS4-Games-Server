@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.51
+
+- Log explicit `SENT`, `SKIPPED`, and `FAILED` outcomes for `new_user`, `welcome`, `activation`, and `console_paired` emails in **System → Logs** instead of silently discarding send errors.
+- Log whether Google OAuth callback created a new user or signed into an existing user.
+
 ## 0.2.50
 
 - Fix Google OAuth2 login/register bouncing back to `/login` after redirect: change `ps4_session` cookie from `SameSite=Strict` to `SameSite=Lax` (required so browsers send the session cookie on top-level GET redirects returning from Google) and base the `Secure` flag on the actual request (`r.TLS` / `X-Forwarded-Proto: https`) so LAN HTTP access works even when `PS4_PUBLIC_URL` uses HTTPS.
