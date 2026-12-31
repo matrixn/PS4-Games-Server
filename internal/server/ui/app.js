@@ -9,7 +9,7 @@ async function loadLang(){
  translateChrome();
 }
 function translateChrome(){
- const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs'};
+ const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs',users:'nav.users'};
  for(const [nav,key] of Object.entries(map)){
   const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
   if(!a)continue;
@@ -1113,10 +1113,20 @@ async function login(){
  content.append(wrap);
 }
 
+function applyRoleChrome(session){
+ const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
+ for(const nav of ['folders','scanning','metadata','general','status','tasks','logs','users']){
+  const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
+  if(a)a.hidden=!isAdmin;
+ }
+ document.querySelectorAll('.sidebar-nav .nav-group-label').forEach((lbl,i)=>{
+  if(i>=1)lbl.hidden=!isAdmin;
+ });
+}
 async function activatePage(){
  setActiveNav('activate');
  heading.textContent=t('nav.activate','Activate Console');
- const session=await api('auth/session');csrf=session.csrf;
+ const session=await api('auth/session');csrf=session.csrf;applyRoleChrome(session);
  document.querySelector('#logout').hidden=false;
  const card=el('form',undefined,'panel narrow activate-card');
  card.append(
@@ -1145,7 +1155,7 @@ async function activatePage(){
 async function consolesPage(){
  setActiveNav('consoles');
  heading.textContent=t('nav.consoles','Consoles');
- const session=await api('auth/session');csrf=session.csrf;
+ const session=await api('auth/session');csrf=session.csrf;applyRoleChrome(session);
  document.querySelector('#logout').hidden=false;
  const bar=el('div',undefined,'row');bar.style.marginBottom='16px';
  bar.append(
@@ -1394,9 +1404,107 @@ function securityFields(parent,c){
 async function admin(){
  const tab=new URLSearchParams(location.search).get('tab')||'status';
  setActiveNav(tab);
- const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',logs:'System Logs'};
+ const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',logs:'System Logs',users:'Users & Administrators'};
  heading.textContent=titles[tab]||'Settings';
- let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);document.querySelector('#logout').hidden=false;
+ let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);applyRoleChrome(session);document.querySelector('#logout').hidden=false;
+ if(session.user&&session.user.role&&session.user.role!=='admin'){
+  content.append(el('div','Administrator access is required for this section.','panel error'));
+  return;
+ }
+
+ if(tab==='users'){
+  const topBar=el('div',undefined,'row');topBar.style.marginBottom='16px';
+  topBar.append(button('Google Sign-In & Multi-User Settings →',()=>{location.href='/admin?tab=general'}),button('Consoles →',()=>{location.href='/consoles'}));
+  content.append(topBar);
+  const statsWrap=el('div',undefined,'stats');statsWrap.style.marginBottom='16px';
+  content.append(statsWrap);
+  const addPanel=el('form',undefined,'panel');
+  addPanel.append(el('h2','Create User Account'));
+  const grid=el('div',undefined,'form-grid');
+  const uName=field(grid,'Display name','','text');
+  const uEmail=field(grid,'Email / username','','text');
+  const uPass=field(grid,'Password (min 12 chars)','','password');
+  const uRoleLbl=el('label','Role');const uRole=el('select');
+  for(const [val,txt] of [['user','User (own consoles & saves)'],['admin','Administrator (full access)']]){const o=el('option',txt);o.value=val;uRole.append(o)}
+  uRoleLbl.append(uRole);grid.append(uRoleLbl);
+  addPanel.append(grid,button('+ Create User',undefined,'primary'));
+  const listPanel=el('div',undefined,'panel');
+  listPanel.append(el('h2','All Accounts'),el('p','The first account created via the container setup URL is always the primary Administrator.','muted'));
+  const listHost=el('div');listPanel.append(listHost);
+  async function loadUsersTable(){
+   const users=await api('users');
+   const admins=users.filter(u=>u.role==='admin').length;
+   const googleCount=users.filter(u=>u.provider==='google').length;
+   const totalConsoles=users.reduce((s,u)=>s+(Number(u.consoles)||0),0);
+   statsWrap.replaceChildren();
+   for(const [n,lbl] of [[users.length,'total accounts'],[admins,'administrators'],[googleCount,'Google accounts'],[totalConsoles,'linked consoles']]){
+    const st=el('div',undefined,'stat');st.append(el('strong',n),el('span',lbl));statsWrap.append(st);
+   }
+   listHost.replaceChildren();
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>User</th><th>Provider</th><th>Role</th><th>Consoles</th><th>Actions</th></tr></thead>';
+   const tb=el('tbody');
+   for(const u of users){
+    const tr=el('tr');
+    const tdUser=el('td');
+    tdUser.append(el('div',u.name||u.email,u.primary?'src-pkg':''));
+    if(u.email&&u.email!==u.name)tdUser.append(el('div',u.email,'pkg-path'));
+    if(u.primary)tdUser.append(el('span','Primary Setup Admin','save-badge info'));
+    const tdProv=el('td',u.provider==='admin-setup'?'Admin Setup':u.provider==='google'?'Google':'Local');
+    const tdRole=el('td');
+    if(u.primary){
+     tdRole.append(el('span','admin','save-badge synced'));
+    }else{
+     const sel=el('select');sel.style.width='auto';
+     for(const r of ['user','admin']){const o=el('option',r);o.value=r;if(u.role===r)o.selected=true;sel.append(o)}
+     sel.onchange=async()=>{
+      await api('users','PUT',{id:u.id,role:sel.value});
+      notify(`Updated role for ${u.email} to ${sel.value}.`);
+      await loadUsersTable();
+     };
+     tdRole.append(sel);
+    }
+    const tdCon=el('td');
+    const conLink=el('a',String(u.consoles||0),'link-chip');conLink.href='/consoles';
+    tdCon.append(conLink);
+    const tdAct=el('td');
+    const aw=el('div',undefined,'row-actions');
+    if(u.primary){
+     aw.append(button('Security Settings',()=>{location.href='/admin?tab=general'},'icon-btn'));
+    }else{
+     if(u.provider!=='google'){
+      aw.append(button('Reset Password',async()=>{
+       const np=prompt(`Enter new password (min 12 chars) for ${u.email}:`);
+       if(!np)return;
+       await api('users','PUT',{id:u.id,password:np});
+       notify(`Password updated for ${u.email}.`);
+      },'icon-btn'));
+     }
+     aw.append(button('Delete',async()=>{
+      if(!confirm(`Delete user "${u.email}"?`))return;
+      await api('users?id='+encodeURIComponent(u.id),'DELETE');
+      notify(`Deleted user ${u.email}.`);
+      await loadUsersTable();
+     },'icon-btn'));
+    }
+    tdAct.append(aw);
+    tr.append(tdUser,tdProv,tdRole,tdCon,tdAct);tb.append(tr);
+   }
+   tbl.append(tb);listHost.append(tbl);
+  }
+  addPanel.onsubmit=async e=>{
+   e.preventDefault();
+   try{
+    await api('users','POST',{name:uName.value.trim(),email:uEmail.value.trim(),password:uPass.value,role:uRole.value});
+    uName.value='';uEmail.value='';uPass.value='';uRole.value='user';
+    notify('User account created.');
+    await loadUsersTable();
+   }catch(err){notify(err.message,true)}
+  };
+  content.append(addPanel,listPanel);
+  await loadUsersTable();
+  return;
+ }
 
  if(tab==='logs'){
   const modeRow=el('div',undefined,'row');modeRow.style.marginBottom='12px';

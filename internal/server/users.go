@@ -375,6 +375,7 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
+		c := a.Config()
 		a.mu.Lock()
 		st := a.loadUsersStore()
 		a.mu.Unlock()
@@ -382,21 +383,144 @@ func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 		for _, d := range st.Devices {
 			counts[d.UserID]++
 		}
-		out := make([]map[string]any, 0, len(st.Users))
+		out := make([]map[string]any, 0, len(st.Users)+1)
+		// Primary setup administrator created via the initial container setup URL.
+		if c.Configured && c.Admin.Username != "" {
+			out = append(out, map[string]any{
+				"id": "admin", "email": c.Admin.Username, "name": c.Admin.Username,
+				"role": "admin", "provider": "admin-setup", "primary": true,
+				"created_at": "", "consoles": counts["admin"],
+			})
+		}
 		for _, u := range st.Users {
 			out = append(out, map[string]any{
 				"id": u.ID, "email": u.Email, "name": u.Name, "picture": u.Picture,
-				"role": u.Role, "provider": u.Provider, "created_at": u.CreatedAt,
-				"consoles": counts[u.ID],
+				"role": u.Role, "provider": u.Provider, "primary": false,
+				"created_at": u.CreatedAt, "consoles": counts[u.ID],
 			})
 		}
 		jsonOut(w, 200, out)
+		return
+	}
+	if r.Method == "POST" {
+		var b struct {
+			Email    string `json:"email"`
+			Name     string `json:"name"`
+			Password string `json:"password"`
+			Role     string `json:"role"`
+		}
+		if !decode(w, r, &b) {
+			return
+		}
+		email := strings.ToLower(strings.TrimSpace(b.Email))
+		if email == "" || len(email) > 180 {
+			fail(w, 400, "valid email or username required")
+			return
+		}
+		role := strings.ToLower(strings.TrimSpace(b.Role))
+		if role != "admin" {
+			role = "user"
+		}
+		hash, err := config.Hash(b.Password)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		st := a.loadUsersStore()
+		for _, u := range st.Users {
+			if strings.EqualFold(u.Email, email) {
+				fail(w, 409, "email already exists")
+				return
+			}
+		}
+		name := strings.TrimSpace(b.Name)
+		if name == "" {
+			name = strings.SplitN(email, "@", 2)[0]
+		}
+		u := UserRecord{
+			ID: shortID("usr"), Email: email, Name: name,
+			Role: role, Provider: "local", PasswordHash: hash,
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		st.Users = append(st.Users, u)
+		if err := a.saveUsersStore(st); err != nil {
+			fail(w, 500, "failed to create user")
+			return
+		}
+		jsonOut(w, 201, map[string]any{
+			"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role,
+			"provider": u.Provider, "primary": false, "created_at": u.CreatedAt, "consoles": 0,
+		})
+		return
+	}
+	if r.Method == "PUT" {
+		var b struct {
+			ID       string `json:"id"`
+			Name     string `json:"name"`
+			Role     string `json:"role"`
+			Password string `json:"password"`
+		}
+		if !decode(w, r, &b) {
+			return
+		}
+		id := strings.TrimSpace(b.ID)
+		if id == "" {
+			fail(w, 400, "id required")
+			return
+		}
+		if id == "admin" {
+			fail(w, 403, "primary setup admin is managed under Settings -> General -> Security")
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		st := a.loadUsersStore()
+		idx := -1
+		for i := range st.Users {
+			if st.Users[i].ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			fail(w, 404, "user not found")
+			return
+		}
+		if nm := strings.TrimSpace(b.Name); nm != "" {
+			st.Users[idx].Name = nm
+		}
+		if b.Role == "admin" || b.Role == "user" {
+			st.Users[idx].Role = b.Role
+		}
+		if b.Password != "" {
+			hash, err := config.Hash(b.Password)
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			st.Users[idx].PasswordHash = hash
+			if st.Users[idx].Provider == "" {
+				st.Users[idx].Provider = "local"
+			}
+		}
+		if err := a.saveUsersStore(st); err != nil {
+			fail(w, 500, "failed to update user")
+			return
+		}
+		u := st.Users[idx]
+		jsonOut(w, 200, map[string]any{"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role, "provider": u.Provider})
 		return
 	}
 	if r.Method == "DELETE" {
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		if id == "" {
 			fail(w, 400, "id required")
+			return
+		}
+		if id == "admin" {
+			fail(w, 403, "cannot delete primary setup admin account")
 			return
 		}
 		a.mu.Lock()
@@ -423,7 +547,7 @@ func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]string{"deleted": id})
 		return
 	}
-	fail(w, 405, "GET or DELETE required")
+	fail(w, 405, "GET, POST, PUT or DELETE required")
 }
 
 // deviceCode lets a PS4 console request a short-lived human-readable pairing code.

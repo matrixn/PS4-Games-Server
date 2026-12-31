@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.43
+
+- Add dedicated **Users** admin section in the sidebar (`/admin?tab=users`) with stats cards, account creation (`user` / `admin`), role switching, local password reset, console counts, and deletion.
+- Always display the first account created during initial container setup as the protected **Primary Setup Admin** (`provider: "admin-setup"`, `primary: true`, cannot be deleted or downgraded from Users).
+- Extend `/api/v1/users` with `POST` (create user) and `PUT` (edit name/role/password), and hide `SETTINGS`/`SYSTEM`/`Users` sidebar items from non-admin users.
+- Add EN/RO translations (`nav.users`).
+
 ## 0.2.42
 
 - Add opt-in multi-user system toggled by admin in **Settings → General → Users, Google Sign-In & Console Pairing** (`users.enabled`, `users.allow_registration`).

@@ -15,6 +15,7 @@
   "nav.status": "Status",
   "nav.tasks": "Tasks",
   "nav.logs": "Logs",
+  "nav.users": "Users",
   "search.placeholder": "Search games, Title IDs, Content IDs…",
   "filter.all_genres": "All Genres",
   "filter.all_types": "All Types",

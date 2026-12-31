@@ -137,6 +137,32 @@ func TestDevicePairingConsolesAndSaveBackups(t *testing.T) {
 	if aliceDL.Code != 200 || aliceDL.Body.String() != "SAVE-DATA-PAYLOAD-123" {
 		t.Fatalf("unexpected Alice download: %d %q", aliceDL.Code, aliceDL.Body.String())
 	}
+
+	// 11. Admin login sees primary setup admin in /api/v1/users, can create/promote users, and cannot delete primary admin.
+	adminCookie, adminCSRF := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "admin", "password": "admin-test-password-123",
+	}, nil, ""))
+	usersList := request(t, h, "GET", "/api/v1/users", nil, adminCookie, adminCSRF)
+	if usersList.Code != 200 || !bytes.Contains(usersList.Body.Bytes(), []byte(`"admin-setup"`)) || !bytes.Contains(usersList.Body.Bytes(), []byte(`"primary":true`)) {
+		t.Fatalf("expected primary setup admin in /api/v1/users, got %d %s", usersList.Code, usersList.Body.String())
+	}
+	if delAdmin := request(t, h, "DELETE", "/api/v1/users?id=admin", nil, adminCookie, adminCSRF); delAdmin.Code != 403 {
+		t.Fatalf("expected 403 deleting primary admin, got %d", delAdmin.Code)
+	}
+	createdW := request(t, h, "POST", "/api/v1/users", map[string]string{
+		"name": "Carol", "email": "carol@example.com", "password": "carol-password-123", "role": "user",
+	}, adminCookie, adminCSRF)
+	if createdW.Code != 201 {
+		t.Fatalf("admin create user failed: %d %s", createdW.Code, createdW.Body.String())
+	}
+	var carol struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(createdW.Body.Bytes(), &carol)
+	promW := request(t, h, "PUT", "/api/v1/users", map[string]string{"id": carol.ID, "role": "admin"}, adminCookie, adminCSRF)
+	if promW.Code != 200 || !bytes.Contains(promW.Body.Bytes(), []byte(`"role":"admin"`)) {
+		t.Fatalf("promote user failed: %d %s", promW.Code, promW.Body.String())
+	}
 }
 
 func registerTestUser(t *testing.T, h http.Handler, email, name, password string) (*http.Cookie, string) {
