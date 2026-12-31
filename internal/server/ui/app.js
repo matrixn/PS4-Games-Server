@@ -1009,7 +1009,7 @@ async function admin(){
    function ensureTaskRow(tk){
     if(taskViews.has(tk.id))return taskViews.get(tk.id);
     const tr=el('tr',undefined,'task-main-row');
-    tr.append(el('td',tk.name),el('td',tk.interval),el('td',tk.force?'Replace All':'Missing Only'));
+    tr.append(el('td',tk.name),el('td',tk.interval),el('td',tk.force?'Overwrite All':'Missing Only'));
     const td=el('td');
     const runBtn=button('▶ Run',async()=>{
      await api(tk.endpoint,'POST',{force:Boolean(tk.force)});

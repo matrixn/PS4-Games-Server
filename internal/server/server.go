@@ -809,8 +809,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true, "status": rescanStatus},
 				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false, "status": a.taskSnapshot("cache-missing")},
 				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true, "status": a.taskSnapshot("cache-force")},
-				{"id": "cache-videos", "name": "Pre-cache Missing Videos (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false, "status": a.taskSnapshot("cache-videos")},
-				{"id": "cache-videos-force", "name": "Refresh All Videos (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true, "status": a.taskSnapshot("cache-videos-force")},
+				{"id": "cache-videos", "name": "Verify & Cache Missing Videos (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false, "status": a.taskSnapshot("cache-videos")},
+				{"id": "cache-videos-force", "name": "Force Rebuild All Videos (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true, "status": a.taskSnapshot("cache-videos-force")},
 			})
 			return
 		}
@@ -836,6 +836,22 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			}
 			go a.cacheVideosTask(a.ctx, a.Config(), b.Force)
 			jsonOut(w, 200, map[string]any{"started": true, "force": b.Force})
+			return
+		}
+	case "video-cache":
+		if r.Method == "GET" {
+			c := a.Config()
+			idx, ready, missing, totalBytes := a.reconcileVideoCacheDB(c)
+			jsonOut(w, 200, map[string]any{
+				"dir":         videoCacheDir(c),
+				"index_file":  videoCacheIndexPath(c),
+				"total":       ready + missing,
+				"ready":       ready,
+				"missing":     missing,
+				"total_bytes": totalBytes,
+				"max_bytes":   videoCacheMaxBytes(),
+				"videos":      idx,
+			})
 			return
 		}
 	case "metadata/overrides":
@@ -1445,11 +1461,18 @@ func (a *App) resolveYouTubeStream(ctx context.Context, id string) (string, bool
 }
 
 type videoCacheRecord struct {
-	ID       string `json:"id"`
-	File     string `json:"file"`
-	Quality  string `json:"quality"`
-	Size     int64  `json:"size"`
-	CachedAt string `json:"cached_at"`
+	ID         string `json:"id"`
+	URL        string `json:"url"`
+	TitleID    string `json:"title_id,omitempty"`
+	Game       string `json:"game,omitempty"`
+	Name       string `json:"name,omitempty"`
+	File       string `json:"file,omitempty"`
+	Format     string `json:"format,omitempty"`
+	Quality    string `json:"quality,omitempty"`
+	Size       int64  `json:"size"`
+	Status     string `json:"status"`
+	CachedAt   string `json:"cached_at,omitempty"`
+	VerifiedAt string `json:"verified_at,omitempty"`
 }
 
 func videoCacheDir(c config.Config) string {
@@ -1473,17 +1496,8 @@ func readVideoCacheIndex(c config.Config) map[string]videoCacheRecord {
 	return out
 }
 
-func (a *App) recordVideoCacheEntry(c config.Config, id string, size int64, quality string) {
-	a.videoMu.Lock()
-	defer a.videoMu.Unlock()
-	idx := readVideoCacheIndex(c)
-	idx[id] = videoCacheRecord{
-		ID:       id,
-		File:     id + ".mp4",
-		Quality:  quality,
-		Size:     size,
-		CachedAt: time.Now().UTC().Format(time.RFC3339),
-	}
+func writeVideoCacheIndex(c config.Config, idx map[string]videoCacheRecord) {
+	_ = os.MkdirAll(videoCacheDir(c), 0700)
 	data, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return
@@ -1492,6 +1506,142 @@ func (a *App) recordVideoCacheEntry(c config.Config, id string, size int64, qual
 	if os.WriteFile(tmp, data, 0600) == nil {
 		_ = os.Rename(tmp, videoCacheIndexPath(c))
 	}
+}
+
+func (a *App) collectLibraryVideoMeta(c config.Config) map[string]videoCacheRecord {
+	meta := map[string]videoCacheRecord{}
+	for _, cat := range a.Engine().Catalogs(c) {
+		for _, rec := range cat.Data {
+			if rec.Type != "game" || rec.IGDB == nil {
+				continue
+			}
+			raw, ok := rec.IGDB["videos"].([]any)
+			if !ok {
+				continue
+			}
+			tid := ""
+			if rec.TitleID != nil {
+				tid = *rec.TitleID
+			}
+			for _, v := range raw {
+				m, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				id, _ := m["video_id"].(string)
+				id = strings.TrimSpace(id)
+				if !validYouTubeID.MatchString(id) {
+					continue
+				}
+				if _, exists := meta[id]; exists {
+					continue
+				}
+				name, _ := m["name"].(string)
+				meta[id] = videoCacheRecord{
+					ID:      id,
+					URL:     "https://www.youtube.com/watch?v=" + id,
+					TitleID: tid,
+					Game:    rec.Name,
+					Name:    strings.TrimSpace(name),
+				}
+			}
+		}
+	}
+	return meta
+}
+
+func hlsDirTotalBytes(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			total += fi.Size()
+		}
+	}
+	return total
+}
+
+func (a *App) reconcileVideoCacheDB(c config.Config) (map[string]videoCacheRecord, int, int, int64) {
+	a.videoMu.Lock()
+	defer a.videoMu.Unlock()
+	now := time.Now().UTC().Format(time.RFC3339)
+	existing := readVideoCacheIndex(c)
+	meta := a.collectLibraryVideoMeta(c)
+	updated := map[string]videoCacheRecord{}
+	ready, missing := 0, 0
+	var totalBytes int64
+	for id, m := range meta {
+		rec := m
+		if prev, ok := existing[id]; ok {
+			rec.CachedAt = prev.CachedAt
+		}
+		rec.VerifiedAt = now
+		if p, ok := videoCacheReady(c, id); ok {
+			if fi, err := os.Stat(p); err == nil {
+				rec.File = id + ".mp4"
+				rec.Format = "mp4"
+				rec.Quality = "1080p"
+				rec.Size = fi.Size()
+				rec.Status = "ready"
+				if rec.CachedAt == "" {
+					rec.CachedAt = fi.ModTime().UTC().Format(time.RFC3339)
+				}
+				totalBytes += fi.Size()
+				ready++
+				updated[id] = rec
+				continue
+			}
+		}
+		if _, _, hlsDone := hlsPlaylistReady(c, id); hlsDone {
+			sz := hlsDirTotalBytes(hlsVideoDir(c, id))
+			rec.File = "hls/" + id + "/index.m3u8"
+			rec.Format = "hls"
+			rec.Quality = "1080p"
+			rec.Size = sz
+			rec.Status = "ready"
+			if rec.CachedAt == "" {
+				rec.CachedAt = now
+			}
+			totalBytes += sz
+			ready++
+			updated[id] = rec
+			continue
+		}
+		rec.Status = "missing"
+		rec.Size = 0
+		rec.File = ""
+		missing++
+		updated[id] = rec
+	}
+	writeVideoCacheIndex(c, updated)
+	return updated, ready, missing, totalBytes
+}
+
+func (a *App) recordVideoCacheEntry(c config.Config, id string, size int64, quality string) {
+	a.videoMu.Lock()
+	defer a.videoMu.Unlock()
+	idx := readVideoCacheIndex(c)
+	now := time.Now().UTC().Format(time.RFC3339)
+	rec := idx[id]
+	rec.ID = id
+	if rec.URL == "" {
+		rec.URL = "https://www.youtube.com/watch?v=" + id
+	}
+	rec.File = id + ".mp4"
+	rec.Format = "mp4"
+	rec.Quality = quality
+	rec.Size = size
+	rec.Status = "ready"
+	rec.CachedAt = now
+	rec.VerifiedAt = now
+	idx[id] = rec
+	writeVideoCacheIndex(c, idx)
 }
 
 func videoCachePath(c config.Config, id string) string {
@@ -1697,32 +1847,40 @@ func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) 
 	_ = os.MkdirAll(dir, 0700)
 	maxBytes := videoCacheMaxBytes()
 	ids := a.collectLibraryVideoIDs(c)
-	a.taskStart(taskID, "running", len(ids), fmt.Sprintf("Scanning %d library videos (dir: %s, cap: %d GB)...", len(ids), dir, maxBytes/(1024*1024*1024)))
+	idx, readyBefore, missingBefore, usedBefore := a.reconcileVideoCacheDB(c)
+	modeDesc := "Verify & download missing"
+	if force {
+		modeDesc = "FORCE OVERWRITE ALL"
+	}
+	a.taskStart(taskID, "running", len(ids), fmt.Sprintf("[%s] DB synced: %d ready on disk, %d missing (of %d) · Disk: %d MB / %d MB", modeDesc, readyBefore, missingBefore, len(ids), usedBefore/(1024*1024), maxBytes/(1024*1024)))
 	checked, updated, skipped, failed := 0, 0, 0, 0
 	for _, id := range ids {
 		select {
 		case <-ctx.Done():
-			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d cached).", checked, len(ids), updated), "")
+			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d cached, %d skipped).", checked, len(ids), updated, skipped), "")
 			return checked, updated
 		default:
+		}
+		checked++
+		if !force {
+			if rec, ok := idx[id]; ok && rec.Status == "ready" {
+				// Double-check file still exists on disk
+				if _, okMP4 := videoCacheReady(c, id); okMP4 {
+					skipped++
+					a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("OK on disk: %s (MP4)", id), "")
+					continue
+				}
+				if _, _, okHLS := hlsPlaylistReady(c, id); okHLS {
+					skipped++
+					a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("OK on disk: %s (HLS)", id), "")
+					continue
+				}
+			}
 		}
 		used := videoCacheTotalBytes(dir)
 		if !force && used >= maxBytes {
 			a.taskFinish(taskID, "complete", fmt.Sprintf("Stopped at cache cap (%d MB / %d MB). %d cached, %d skipped.", used/(1024*1024), maxBytes/(1024*1024), updated, skipped), "")
 			return checked, updated
-		}
-		checked++
-		if !force {
-			if p, ok := videoCacheReady(c, id); ok {
-				if _, exists := readVideoCacheIndex(c)[id]; !exists {
-					if fi, err := os.Stat(p); err == nil {
-						a.recordVideoCacheEntry(c, id, fi.Size(), "1080p")
-					}
-				}
-				skipped++
-				a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("Skipped %s (already cached)", id), "")
-				continue
-			}
 		}
 		a.taskUpdate(taskID, checked-1, len(ids), fmt.Sprintf("Caching 1080p %s (%d/%d)...", id, checked, len(ids)), fmt.Sprintf("Caching 1080p %s...", id))
 		started := time.Now()
