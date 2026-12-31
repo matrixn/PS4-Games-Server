@@ -294,6 +294,151 @@ function appendVideos(panel,videos){
  }
  if(seen.size){section.prepend(el('h3','Videos'));panel.append(section)}
 }
+function openChangelogModal(title,entries){
+ const d=el('dialog',undefined,'hero-dialog inspect-dialog');
+ const head=el('div',undefined,'inspect-head');
+ head.append(el('h3',`${title} — ${t('details.changelog','Changelog')}`),button('✕',()=>d.close(),'icon-btn'));
+ d.append(head);
+ const body=el('div',undefined,'inspect-body');
+ for(const ch of entries){
+  const card=el('div',undefined,'changelog-entry');
+  const h=el('div',undefined,'changelog-head');
+  h.append(el('span',`v${ch.version}`,'pkg-tag fw src-pkg'));
+  if(ch.lang&&ch.lang!=='default')h.append(el('span',ch.lang,'pkg-tag lang src-pkg'));
+  card.append(h,el('pre',ch.text,'changelog-text src-pkg'));
+  body.append(card);
+ }
+ d.append(body);
+ d.onclick=e=>{if(e.target===d)d.close()};
+ d.onclose=()=>d.remove();
+ document.body.append(d);d.showModal();
+}
+
+async function openInspectPkgModal(game,onSaved){
+ const d=el('dialog',undefined,'hero-dialog inspect-dialog');
+ const head=el('div',undefined,'inspect-head');
+ head.append(el('h3',`🔍 ${t('details.inspect_pkg','Inspect PKG')} — ${game.name}`),button('✕',()=>d.close(),'icon-btn'));
+ d.append(head);
+ const body=el('div',undefined,'inspect-body');
+ body.append(el('p',t('inspect.loading','Reading PKG header, param.sfo & changeinfo.xml…'),'muted'));
+ d.append(body);
+ d.onclick=e=>{if(e.target===d)d.close()};
+ d.onclose=()=>d.remove();
+ document.body.append(d);d.showModal();
+ let res;
+ try{
+  res=await api('pkg/inspect','POST',{package_url:game.package_url});
+ }catch(e){
+  body.innerHTML='';body.append(el('p',e.message||'Failed to inspect PKG','error'));return;
+ }
+ body.innerHTML='';
+ const pkg=res.pkg||{},pm=pkg.meta||{},curMeta=game.igdb||{},ov=res.override||{},fs=ov.field_sources||curMeta.field_sources||{};
+ const summaryBar=el('div',undefined,'inspect-summary');
+ summaryBar.append(el('div',`📁 ${res.file_path||''}`,'pkg-path src-pkg'));
+ const badges=el('div',undefined,'pkg-tags');
+ if(pm.entry_names&&pm.entry_names.length)badges.append(el('span',`${pm.entry_names.length} CNT entries`,'pkg-tag src-pkg'));
+ if(pm.has_pic0)badges.append(el('span','pic0.png','pkg-tag fix src-pkg'));
+ if(pm.has_pic1)badges.append(el('span','pic1.png','pkg-tag fix src-pkg'));
+ if(pm.changelog&&pm.changelog.length)badges.append(el('span',`${pm.changelog.length} ${t('details.changelog','Changelog')}`,'pkg-tag fw src-pkg'));
+ if(pkg.encrypted_entries)badges.append(el('span',`${pkg.encrypted_entries} encrypted`,'pkg-tag warn'));
+ summaryBar.append(badges);
+ body.append(summaryBar);
+
+ const fmtVal=v=>{
+  if(v===undefined||v===null||v==='')return '—';
+  if(Array.isArray(v))return v.length?v.join(', '):'—';
+  return String(v);
+ };
+ const rows=[
+  {key:'title',label:t('inspect.field_title','Title'),pkgVal:pkg.title||'',metaVal:curMeta.title||curMeta.name||game.name||'',def:'metadata'},
+  {key:'version',label:t('details.col_version','Version'),pkgVal:pkg.version||'',metaVal:curMeta.version||game.version||'',def:'pkg'},
+  {key:'min_fw',label:'Min FW',pkgVal:pkg.firmware||'',metaVal:curMeta.min_fw||game.min_fw||'',def:'pkg'},
+  {key:'region',label:t('details.region','Region'),pkgVal:res.region||'',metaVal:curMeta.region||game.region||'',def:'pkg'},
+  {key:'languages',label:t('details.languages','Languages'),pkgVal:pm.languages||[],metaVal:curMeta.languages||game.languages||[],def:(pm.languages&&pm.languages.length&&!(curMeta.languages&&curMeta.languages.length))?'pkg':'metadata'},
+  {key:'build_date',label:t('inspect.build_date','Build / Release Date'),pkgVal:pm.build_date||'',metaVal:curMeta.build_date||curMeta.release_date||game.release||'',def:'pkg'},
+  {key:'sdk_version',label:'SDK Version',pkgVal:pm.sdk_version||'',metaVal:curMeta.sdk_version||'',def:'pkg'},
+  {key:'parental_level',label:t('inspect.parental','Parental Level'),pkgVal:pm.parental_level||'',metaVal:curMeta.parental_level||'',def:'pkg'}
+ ];
+ const choices={};
+ const tbl=el('table',undefined,'sonarr-table inspect-table');
+ tbl.innerHTML=`<thead><tr><th>${t('inspect.col_field','Field')}</th><th>${t('inspect.col_pkg','PKG Value')}</th><th>${t('inspect.col_meta','Current Metadata')}</th><th>${t('inspect.col_use','Use')}</th></tr></thead>`;
+ const tb=el('tbody');
+ for(const row of rows){
+  const hasPkg=row.pkgVal!==''&&row.pkgVal!==undefined&&!(Array.isArray(row.pkgVal)&&!row.pkgVal.length);
+  const hasMeta=row.metaVal!==''&&row.metaVal!==undefined&&!(Array.isArray(row.metaVal)&&!row.metaVal.length);
+  const initial=fs[row.key]||(hasPkg?(hasMeta?row.def:'pkg'):'metadata');
+  choices[row.key]=initial;
+  const tr=el('tr');
+  const tdPkg=el('td',fmtVal(row.pkgVal),hasPkg?'src-pkg':'muted');
+  const tdMeta=el('td',fmtVal(row.metaVal),hasMeta?'':'muted');
+  const tdPick=el('td');
+  const pickWrap=el('div',undefined,'inspect-radios');
+  const mkRadio=(src,lbl,enabled)=>{
+   const lab=el('label',undefined,enabled?'':'muted');
+   const inp=document.createElement('input');inp.type='radio';inp.name='insp-'+row.key;inp.value=src;
+   inp.disabled=!enabled;inp.checked=choices[row.key]===src;
+   inp.onchange=()=>{if(inp.checked)choices[row.key]=src};
+   lab.append(inp,' '+lbl);return lab;
+  };
+  pickWrap.append(mkRadio('pkg','PKG',hasPkg),mkRadio('metadata','Meta',hasMeta));
+  tdPick.append(pickWrap);
+  tr.append(el('td',row.label),tdPkg,tdMeta,tdPick);
+  tb.append(tr);
+ }
+ tbl.append(tb);body.append(tbl);
+
+ if(pm.changelog&&pm.changelog.length){
+  const clSec=el('details',undefined,'inspect-changelog');
+  clSec.append(el('summary',`${t('details.changelog','Changelog')} (changeinfo.xml — ${pm.changelog.length})`));
+  for(const ch of pm.changelog){
+   const card=el('div',undefined,'changelog-entry');
+   const h=el('div',undefined,'changelog-head');
+   h.append(el('span',`v${ch.version}`,'pkg-tag fw src-pkg'));
+   if(ch.lang&&ch.lang!=='default')h.append(el('span',ch.lang,'pkg-tag lang src-pkg'));
+   card.append(h,el('pre',ch.text,'changelog-text src-pkg'));
+   clSec.append(card);
+  }
+  body.append(clSec);
+ }
+
+ const foot=el('div',undefined,'inspect-foot');
+ foot.append(el('span',t('inspect.bold_hint','Fields sourced from PKG are displayed in subtle bold across the app.'),'muted'));
+ const actions=el('div',undefined,'row-actions');
+ actions.append(button(t('inspect.cancel','Cancel'),()=>d.close()));
+ actions.append(button('💾 '+t('inspect.save','Save Metadata'),async()=>{
+  const values={},field_sources={};
+  for(const row of rows){
+   const src=choices[row.key];
+   field_sources[row.key]=src;
+   if(src==='pkg'){
+    if(row.pkgVal!==''&&row.pkgVal!==undefined&&!(Array.isArray(row.pkgVal)&&!row.pkgVal.length)){
+     values[row.key]=row.pkgVal;
+     if(row.key==='title')values.name=row.pkgVal;
+    }
+   }else{
+    if(row.metaVal!==''&&row.metaVal!==undefined&&!(Array.isArray(row.metaVal)&&!row.metaVal.length)){
+     values[row.key]=row.metaVal;
+    }
+   }
+  }
+  if(pm.changelog&&pm.changelog.length)values.changelog=pm.changelog;
+  try{
+   await api('metadata/choice','POST',{title_id:game.title_id||pkg.title_id,values,field_sources});
+   game.igdb=Object.assign({},game.igdb||{},values,{field_sources});
+   if(values.name)game.name=values.name;
+   if(values.version)game.version=values.version;
+   if(values.min_fw)game.min_fw=values.min_fw;
+   if(values.region)game.region=values.region;
+   game.pkg_meta=pm;
+   notify(t('inspect.saved','Metadata saved. PKG-sourced fields are highlighted in bold.'));
+   d.close();
+   if(onSaved)onSaved();
+  }catch(e){notify(e.message||'Save failed',true)}
+ },'primary'));
+ foot.append(actions);
+ body.append(foot);
+}
+
 function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilterTag=null){
  const panel=targetContainer||document.querySelector('#detail-content');
  const isInline=Boolean(targetContainer);
@@ -301,13 +446,19 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
  const metadata=game.igdb||{};
  const wrap=el('div',undefined,'details-page');
 
- // Action Bar (Sonarr-style: Back, Refresh & Scan, Manage Updates, Manage DLC, Delete)
+ // Action Bar (Sonarr-style: Back, Refresh & Scan, Inspect PKG, Manage Updates, Manage DLC, Delete)
  if(isInline){
   const bar=el('div',undefined,'details-actionbar');
   if(onBack)bar.append(button(t('details.back','← Back to Games'),()=>{document.body.classList.remove('details-open');onBack()},'back-btn'));
   bar.append(button('⟳ '+t('details.refresh_scan','Refresh & Scan'),async()=>{
    await api('scan','POST',{force:false});
    notify('Scan started to refresh game metadata.');
+  }));
+  bar.append(button('🔍 '+t('details.inspect_pkg','Inspect PKG'),()=>{
+   openInspectPkgModal(game,()=>{
+    panel.innerHTML='';
+    showDetails(game,allPackages,targetContainer,onBack,onFilterTag);
+   });
   }));
   bar.append(button('↓ '+t('details.manage_updates','Manage Updates'),()=>{
    const elu=document.querySelector('#updates-section');if(elu)elu.scrollIntoView({behavior:'smooth'});
@@ -334,14 +485,22 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
  const poster=el('img',undefined,'sonarr-hero-poster');
  poster.src=safeURL(game.cover_url)||'/fallback.svg';poster.alt=game.name;poster.onerror=()=>{poster.onerror=null;poster.src='/fallback.svg'};
  const meta=el('div',undefined,'sonarr-hero-meta');
- meta.append(el('h1',game.name));
+ const fieldSources=metadata.field_sources||{};
+ const isPkgField=(key,defaultPkg=false)=>{
+  if(fieldSources[key]==='pkg')return true;
+  if(fieldSources[key]==='metadata')return false;
+  return defaultPkg;
+ };
+ const titleNode=el('h1',game.name);
+ if(isPkgField('title',!metadata.summary&&!metadata.url))titleNode.classList.add('src-pkg');
+ meta.append(titleNode);
 
  const subline=el('div',undefined,'sonarr-subline');
  const yr=gameReleaseYear(game);
  if(Number(metadata.user_rating)>0){const rt=el('span',`♥ ${Math.round(metadata.user_rating)}%`,'sonarr-heart');subline.append(rt);}
- if(yr)subline.append(el('span',yr));
- subline.append(el('span',game.title_id||'Homebrew'));
- if(game.content_id)subline.append(el('span',game.content_id,'muted'));
+ if(yr){const ys=el('span',yr);if(isPkgField('release_date',false))ys.classList.add('src-pkg');subline.append(ys);}
+ subline.append(el('span',game.title_id||'Homebrew','src-pkg'));
+ if(game.content_id)subline.append(el('span',game.content_id,'muted src-pkg'));
  meta.append(subline);
 
  // Links row: Source + How to Play + Walkthrough + Cheats
@@ -360,14 +519,28 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
  const updItems=related.filter(p=>p.package_type==='update');
  const dlcItems=related.filter(p=>p.package_type==='dlc');
  const chips=el('div',undefined,'tag-pills');
- const addChip=(txt,cls='info-chip')=>{if(txt)chips.append(el('span',txt,cls))};
- addChip((game.package_type||'game').toUpperCase(),'info-chip green');
- if(game.size)addChip(formatSize(game.size),'info-chip blue');
- if(game.version)addChip(`v${game.version}`);
- if(game.min_fw)addChip(`Min FW ${game.min_fw}`);
- if(game.region)addChip(`${t('details.region','Region')}: ${game.region}`);
- const langs=gameLanguages(game);
- if(langs)addChip(`${t('details.languages','Languages')}: ${langs}`);
+ const addChip=(txt,cls='info-chip',fromPkg=false)=>{
+  if(!txt)return;
+  const s=el('span',txt,fromPkg?`${cls} src-pkg`:cls);
+  if(fromPkg)s.title=t('inspect.source_pkg','Source: PKG');
+  chips.append(s);
+ };
+ const pkgMeta=game.pkg_meta||{};
+ addChip((game.package_type||'game').toUpperCase(),'info-chip green',true);
+ if(game.size)addChip(formatSize(game.size),'info-chip blue',true);
+ if(game.version)addChip(`v${game.version}`,'info-chip',isPkgField('version',true));
+ if(game.min_fw)addChip(`Min FW ${game.min_fw}`,'info-chip',isPkgField('min_fw',true));
+ if(game.region)addChip(`${t('details.region','Region')}: ${game.region}`,'info-chip',isPkgField('region',true));
+ const pkgLangs=pkgMeta.languages&&pkgMeta.languages.length?pkgMeta.languages.join(', '):'';
+ const metaLangs=gameLanguages(game);
+ const langs=(isPkgField('languages',!metaLangs&&!!pkgLangs)&&pkgLangs)?pkgLangs:(metaLangs||pkgLangs);
+ if(langs)addChip(`${t('details.languages','Languages')}: ${langs}`,'info-chip',isPkgField('languages',!metaLangs&&!!pkgLangs));
+ const buildDate=metadata.build_date||pkgMeta.build_date;
+ if(buildDate)addChip(`${t('inspect.build_date','Build')}: ${buildDate}`,'info-chip',isPkgField('build_date',true));
+ const sdkVer=metadata.sdk_version||pkgMeta.sdk_version;
+ if(sdkVer)addChip(`SDK ${sdkVer}`,'info-chip',isPkgField('sdk_version',true));
+ const pLevel=metadata.parental_level||pkgMeta.parental_level;
+ if(pLevel)addChip(`${t('inspect.parental','Parental')}: ${pLevel}`,'info-chip',isPkgField('parental_level',true));
  if(updItems.length)addChip(`${updItems.length} ${t('details.updates','Updates')}`,'info-chip blue');
  if(dlcItems.length)addChip(`${dlcItems.length} ${t('details.dlc','DLC')}`,'info-chip');
  meta.append(chips);
@@ -458,6 +631,9 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
     const actWrap=el('div',undefined,'row-actions');
     actWrap.append(button('Copy URL',()=>copy(item.package_url),'icon-btn'));
     if(loc)actWrap.append(button(t('details.copy_path','Copy Path'),()=>copy(loc),'icon-btn'));
+    if(item.pkg_meta&&item.pkg_meta.changelog&&item.pkg_meta.changelog.length){
+     actWrap.append(button(t('details.changelog','Changelog'),()=>openChangelogModal(item.name,item.pkg_meta.changelog),'icon-btn'));
+    }
     tdAct.append(actWrap);
     tr.append(tdAct);tb.append(tr);
    }

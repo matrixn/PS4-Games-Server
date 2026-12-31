@@ -50,6 +50,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/ps4/imagecache.go`
 - `internal/ps4/imagecache_test.go`
 - `internal/ps4/pkg.go`
+- `internal/ps4/pkg_extra_test.go`
 - `internal/ps4/pkg_test.go`
 - `internal/scanner/exclusions_test.go`
 - `internal/scanner/favorites.go`

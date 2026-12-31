@@ -971,6 +971,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case "metadata/overrides":
 		a.overrides(w, r)
 		return
+	case "pkg/inspect":
+		a.pkgInspect(w, r)
+		return
+	case "metadata/choice":
+		a.metadataChoice(w, r)
+		return
 	case "taxonomy":
 		a.taxonomy(w, r)
 		return
@@ -1478,6 +1484,146 @@ func (a *App) overrides(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, 200, map[string]string{"status": "saved; run a scan to apply"})
+}
+
+func (a *App) pkgInspect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		fail(w, 405, "POST required")
+		return
+	}
+	var b struct {
+		PackageURL string `json:"package_url"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	rawURL := strings.TrimSpace(b.PackageURL)
+	if rawURL == "" {
+		fail(w, 400, "package_url required")
+		return
+	}
+	c := a.Config()
+	var matched *scanner.Cached
+	for _, v := range a.Engine().Snapshot() {
+		cand := v
+		if scanner.PackageURL(c, cand) == rawURL {
+			matched = &cand
+			break
+		}
+	}
+	if matched == nil {
+		// Fallback match by /pkg/<mapping>/<relative> suffix so public URL changes don't break inspect.
+		if idx := strings.Index(rawURL, "/pkg/"); idx >= 0 {
+			relPart := rawURL[idx+5:]
+			for _, v := range a.Engine().Snapshot() {
+				cand := v
+				if v.Mapping+"/"+scanner.Escape(v.Relative) == relPart {
+					matched = &cand
+					break
+				}
+			}
+		}
+	}
+	if matched == nil {
+		fail(w, 404, "package not found in current snapshot")
+		return
+	}
+	fullPath, err := storage.Resolve(matched.Root, matched.Relative)
+	if err != nil {
+		fail(w, 400, "invalid package path")
+		return
+	}
+	pkg, err := ps4.Inspect(fullPath)
+	if err != nil {
+		fail(w, 500, "cannot inspect package: "+err.Error())
+		return
+	}
+	pkgType := ps4.Classify(pkg.Category, matched.Category)
+	fi := ps4.ParseFilename(matched.Mapping, matched.Relative, pkgType)
+	// Also inspect sibling metadata overrides (including field_sources).
+	overrides, _ := metadata.LoadOverrides(c.DataDir)
+	ov := overrides[pkg.TitleID]
+	// Merge with published catalog record for side-by-side comparison.
+	var currentRec *scanner.Record
+	for _, cat := range a.Engine().Catalogs(c) {
+		for u, rec := range cat.Data {
+			if u == rawURL || (rec.TitleID != nil && *rec.TitleID == pkg.TitleID && rec.Type == pkgType && rec.Version == pkg.Version) {
+				cp := rec
+				currentRec = &cp
+				break
+			}
+		}
+		if currentRec != nil {
+			break
+		}
+	}
+	jsonOut(w, 200, map[string]any{
+		"package_url": rawURL,
+		"title_id":    pkg.TitleID,
+		"file_path":   "/" + matched.Mapping + "/" + strings.ReplaceAll(matched.Relative, "\\", "/"),
+		"region":      ps4.Region(pkg.ContentID),
+		"pkg":         pkg,
+		"file_info":   fi,
+		"current":     currentRec,
+		"override":    ov,
+	})
+}
+
+func (a *App) metadataChoice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		fail(w, 405, "POST required")
+		return
+	}
+	var b struct {
+		TitleID      string            `json:"title_id"`
+		Values       map[string]any    `json:"values"`
+		FieldSources map[string]string `json:"field_sources"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	id := strings.TrimSpace(b.TitleID)
+	if !config.SafeName.MatchString(id) {
+		fail(w, 400, "invalid title ID")
+		return
+	}
+	allowed := map[string]bool{
+		"name": true, "title": true, "release_date": true, "languages": true,
+		"version": true, "min_fw": true, "region": true, "parental_level": true,
+		"sdk_version": true, "build_date": true, "changelog": true,
+	}
+	dir := a.Config().DataDir
+	m, err := metadata.LoadOverrides(dir)
+	if err != nil || m == nil {
+		m = map[string]metadata.Object{}
+	}
+	cur := m[id]
+	if cur == nil {
+		cur = metadata.Object{}
+	}
+	for k, v := range b.Values {
+		if allowed[k] {
+			cur[k] = v
+		}
+	}
+	if len(b.FieldSources) > 0 {
+		fsMap, _ := cur["field_sources"].(map[string]any)
+		if fsMap == nil {
+			fsMap = map[string]any{}
+		}
+		for k, src := range b.FieldSources {
+			if allowed[k] && (src == "pkg" || src == "metadata") {
+				fsMap[k] = src
+			}
+		}
+		cur["field_sources"] = fsMap
+	}
+	m[id] = cur
+	if err := storage.JSON(filepath.Join(dir, "metadata-overrides.json"), m); err != nil {
+		fail(w, 500, "override write failed")
+		return
+	}
+	jsonOut(w, 200, map[string]any{"status": "saved", "title_id": id, "override": cur})
 }
 func serveFile(w http.ResponseWriter, r *http.Request, root, rel string) {
 	root, e := filepath.EvalSymlinks(root)

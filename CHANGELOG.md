@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.41
+
+- Extend `ps4.Parse()` (`internal/ps4/pkg.go`) to read extended plaintext CNT/SFO metadata without decryption: `TITLE_00..TITLE_30` localized titles & languages, `PUBTOOLINFO` (`build_date`, `sdk_version`), `PARENTAL_LEVEL`, `APP_TYPE`, `ATTRIBUTE`, `entry_names` (`0x0200`), `pic0.png`/`pic1.png` flags, and `changeinfo/changeinfo*.xml` patch notes.
+- Surface `pkg_meta` on catalog records (`internal/scanner/scanner.go`) when extended metadata is present.
+- Add `POST /api/v1/pkg/inspect` (on-demand live inspection of a game's `.pkg` on disk) and `POST /api/v1/metadata/choice` (persist chosen field values + `field_sources` in `metadata-overrides.json`).
+- Add **Inspect PKG** button next to **Refresh & Scan** on every Game Details page opening a side-by-side **PKG vs Metadata** compare modal with per-field radio selection and **Save Metadata**.
+- Style all PKG-sourced fields, chips, titles, and changelog notes with subtle bold (`.src-pkg`).
+- Add **Changelog** modal button on Update rows when `changeinfo*.xml` entries exist.
+- Add EN/RO translations and unit tests (`internal/ps4/pkg_extra_test.go`).
+
 ## 0.2.40
 
 - Add `ps4.ParseFilename()` (`internal/ps4/filename.go`) to extract structured metadata from real-world PKG paths and filenames: `file_name`, `relative_path`, `mapping`, `kind`, `label`, `parsed_version`, `app_version`, `base_version`, `firmware_target`, `backport`, `fix`, `fxd`, `repack`, `preorder`, `languages`, `content_scope` (`Text` / `Voice` / `Text + Voice`), `release_group`, and display `tags`.

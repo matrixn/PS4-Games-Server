@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"html"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -14,9 +15,39 @@ import (
 	"os"
 	"ps4server/internal/storage"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
+
+// ChangelogEntry represents a parsed update note from changeinfo/changeinfo*.xml.
+type ChangelogEntry struct {
+	Version string `json:"version"`
+	Lang    string `json:"lang,omitempty"`
+	Text    string `json:"text"`
+}
+
+// PkgMeta exposes extended plaintext CNT/SFO metadata extracted from a PKG.
+type PkgMeta struct {
+	Languages       []string          `json:"languages,omitempty"`
+	LocalizedTitles map[string]string `json:"localized_titles,omitempty"`
+	BuildDate       string            `json:"build_date,omitempty"`
+	SDKVersion      string            `json:"sdk_version,omitempty"`
+	ParentalLevel   uint32            `json:"parental_level,omitempty"`
+	AppType         uint32            `json:"app_type,omitempty"`
+	Attribute       uint32            `json:"attribute,omitempty"`
+	PubToolInfo     string            `json:"pubtool_info,omitempty"`
+	EntryNames      []string          `json:"entry_names,omitempty"`
+	HasPic0         bool              `json:"has_pic0,omitempty"`
+	HasPic1         bool              `json:"has_pic1,omitempty"`
+	Changelog       []ChangelogEntry  `json:"changelog,omitempty"`
+}
+
+func (m PkgMeta) Empty() bool {
+	return len(m.Languages) == 0 && len(m.LocalizedTitles) == 0 && m.BuildDate == "" &&
+		m.SDKVersion == "" && m.ParentalLevel == 0 && m.AppType == 0 && m.Attribute == 0 &&
+		m.PubToolInfo == "" && len(m.EntryNames) == 0 && !m.HasPic0 && !m.HasPic1 && len(m.Changelog) == 0
+}
 
 type Entry struct {
 	Offset    int64 `json:"offset"`
@@ -33,6 +64,7 @@ type Package struct {
 	Icon             Entry    `json:"icon"`
 	Warnings         []string `json:"warnings,omitempty"`
 	EncryptedEntries int      `json:"encrypted_entries,omitempty"`
+	Meta             PkgMeta  `json:"meta,omitempty"`
 }
 
 func cstr(b []byte) string         { return strings.TrimSpace(string(bytes.SplitN(b, []byte{0}, 2)[0])) }
@@ -92,7 +124,65 @@ func Firmware(v any) *string {
 	return &s
 }
 
-var titleID = regexp.MustCompile(`(?i)-(CUSA[0-9]{5})`)
+var (
+	titleID           = regexp.MustCompile(`(?i)-(CUSA[0-9]{5})`)
+	reTitleLang       = regexp.MustCompile(`^TITLE_(\d{2})$`)
+	reChangeInfoBlock = regexp.MustCompile(`(?is)<changes[^>]*app_ver\s*=\s*"([^"]+)"[^>]*>(.*?)</changes>`)
+	reChangeInfoLang  = regexp.MustCompile(`(?i)changeinfo_(\d{2})\.xml$`)
+	reXMLTag          = regexp.MustCompile(`<[^>]+>`)
+)
+
+// ps4LangCodes maps Sony TITLE_XX / changeinfo_XX.xml indices to readable codes.
+var ps4LangCodes = map[string]string{
+	"00": "JPN", "01": "EN-US", "02": "FRA", "03": "SPA", "04": "DEU",
+	"05": "ITA", "06": "NLD", "07": "POR", "08": "RUS", "09": "KOR",
+	"10": "CHI-TC", "11": "CHI-SC", "12": "FIN", "13": "SWE", "14": "DAN",
+	"15": "NOR", "16": "POL", "17": "POR-BR", "18": "EN-UK", "19": "TUR",
+	"20": "SPA-LATAM", "21": "ARA", "22": "FRA-CA", "23": "CSY", "24": "HUN",
+	"25": "GRE", "26": "ROM", "27": "THA", "28": "VIE", "29": "IND", "30": "UKR",
+}
+
+func parsePubToolInfo(raw string) (buildDate, sdkVer string) {
+	for _, part := range strings.Split(raw, ",") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		k, v := strings.ToLower(strings.TrimSpace(kv[0])), strings.TrimSpace(kv[1])
+		switch k {
+		case "c_date":
+			if len(v) == 8 {
+				buildDate = v[:4] + "-" + v[4:6] + "-" + v[6:8]
+			}
+		case "sdk_ver":
+			if len(v) >= 4 {
+				major, err := strconv.Atoi(v[:2])
+				if err == nil {
+					sdkVer = fmt.Sprintf("%d.%s", major, v[2:4])
+				}
+			}
+		}
+	}
+	return buildDate, sdkVer
+}
+
+func parseChangeInfoXML(data []byte, lang string) []ChangelogEntry {
+	matches := reChangeInfoBlock.FindAllSubmatch(data, 64)
+	out := make([]ChangelogEntry, 0, len(matches))
+	for _, m := range matches {
+		ver := strings.TrimSpace(string(m[1]))
+		body := string(m[2])
+		body = strings.ReplaceAll(body, "<![CDATA[", "")
+		body = strings.ReplaceAll(body, "]]>", "")
+		txt := reXMLTag.ReplaceAllString(body, "")
+		txt = strings.TrimSpace(html.UnescapeString(txt))
+		if ver == "" && txt == "" {
+			continue
+		}
+		out = append(out, ChangelogEntry{Version: ver, Lang: lang, Text: txt})
+	}
+	return out
+}
 
 func Inspect(path string) (Package, error) {
 	f, e := os.Open(path)
@@ -127,10 +217,12 @@ func Parse(r io.ReaderAt, size int64) (Package, error) {
 		return p, e
 	}
 	entries := map[uint32]Entry{}
+	nameOffsets := map[uint32]uint32{}
 	additionalEncrypted := 0
 	for i := int64(0); i < n; i++ {
 		b := table[i*32:]
 		id := be.Uint32(b)
+		nameOff := be.Uint32(b[4:])
 		v := Entry{int64(be.Uint32(b[16:])), int64(be.Uint32(b[20:])), be.Uint32(b[8:])&0x80000000 != 0}
 		if _, ok := entries[id]; ok {
 			return p, errors.New("duplicate CNT entry")
@@ -139,6 +231,7 @@ func Parse(r io.ReaderAt, size int64) (Package, error) {
 			return p, errors.New("entry outside package")
 		}
 		entries[id] = v
+		nameOffsets[id] = nameOff
 		if v.Encrypted {
 			p.EncryptedEntries++
 			if id != 0x1000 && id != 0x1200 {
@@ -190,6 +283,81 @@ func Parse(r io.ReaderAt, size int64) (Package, error) {
 	p.Firmware = Firmware(sfo["SYSTEM_VER"])
 	if p.Firmware == nil {
 		p.Firmware = Firmware(sfo["SYSTEM_ROOT_VER"])
+	}
+	// Extended plaintext SFO metadata: localized titles, languages, build date, SDK, parental rating, flags.
+	var langKeys []string
+	for k, val := range sfo {
+		if m := reTitleLang.FindStringSubmatch(k); len(m) == 2 {
+			if title, ok := val.(string); ok && strings.TrimSpace(title) != "" {
+				langKeys = append(langKeys, m[1])
+				if p.Meta.LocalizedTitles == nil {
+					p.Meta.LocalizedTitles = map[string]string{}
+				}
+				code := ps4LangCodes[m[1]]
+				if code == "" {
+					code = "LANG-" + m[1]
+				}
+				p.Meta.LocalizedTitles[code] = strings.TrimSpace(title)
+			}
+		}
+	}
+	sort.Strings(langKeys)
+	for _, lk := range langKeys {
+		code := ps4LangCodes[lk]
+		if code == "" {
+			code = "LANG-" + lk
+		}
+		p.Meta.Languages = append(p.Meta.Languages, code)
+	}
+	if pt := str("PUBTOOLINFO"); pt != "" {
+		p.Meta.PubToolInfo = pt
+		p.Meta.BuildDate, p.Meta.SDKVersion = parsePubToolInfo(pt)
+	}
+	if v, ok := sfo["PARENTAL_LEVEL"].(uint32); ok {
+		p.Meta.ParentalLevel = v
+	}
+	if v, ok := sfo["APP_TYPE"].(uint32); ok {
+		p.Meta.AppType = v
+	}
+	if v, ok := sfo["ATTRIBUTE"].(uint32); ok {
+		p.Meta.Attribute = v
+	}
+	// Plaintext entry_names table (0x0200): discover pic0/pic1 and changeinfo*.xml safely.
+	if namesEnt, ok := entries[0x0200]; ok && !namesEnt.Encrypted && namesEnt.Size > 0 && namesEnt.Size <= 1<<20 {
+		if namesBuf, err := read(r, namesEnt.Offset, namesEnt.Size, size, 1<<20); err == nil {
+			var xmlParsed int
+			for id, ent := range entries {
+				no := int(nameOffsets[id])
+				if no <= 0 || no >= len(namesBuf) {
+					continue
+				}
+				name := cstr(namesBuf[no:])
+				if name == "" {
+					continue
+				}
+				low := strings.ToLower(name)
+				p.Meta.EntryNames = append(p.Meta.EntryNames, name)
+				if low == "pic0.png" && !ent.Encrypted && ent.Size > 0 {
+					p.Meta.HasPic0 = true
+				}
+				if low == "pic1.png" && !ent.Encrypted && ent.Size > 0 {
+					p.Meta.HasPic1 = true
+				}
+				if strings.HasSuffix(low, ".xml") && strings.Contains(low, "changeinfo") && !ent.Encrypted && ent.Size > 0 && ent.Size <= 256<<10 && xmlParsed < 6 {
+					xmlParsed++
+					lang := "default"
+					if lm := reChangeInfoLang.FindStringSubmatch(low); len(lm) == 2 {
+						if code := ps4LangCodes[lm[1]]; code != "" {
+							lang = code
+						}
+					}
+					if xb, xerr := read(r, ent.Offset, ent.Size, size, 256<<10); xerr == nil {
+						p.Meta.Changelog = append(p.Meta.Changelog, parseChangeInfoXML(xb, lang)...)
+					}
+				}
+			}
+			sort.Strings(p.Meta.EntryNames)
+		}
 	}
 	if p.Icon.Encrypted {
 		p.Warnings = append(p.Warnings, "icon0.png encrypted")

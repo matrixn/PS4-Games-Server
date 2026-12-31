@@ -899,3 +899,29 @@ body.details-open #message { margin: 12px 24px 0; }
 .pkg-tag.warn { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.38); color: #fde68a; }
 .pkg-file { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #dbeafe; margin-top: 3px; word-break: break-all; }
 .pkg-path { font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); word-break: break-all; }
+
+/* Subtle bold styling for values sourced directly from the PKG */
+.src-pkg { font-weight: 600; color: #f8fafc; letter-spacing: 0.005em; }
+.info-chip.src-pkg { font-weight: 600; border-color: rgba(125, 211, 252, 0.35); }
+h1.src-pkg { font-weight: 700; }
+
+/* Inspect PKG Comparison Modal */
+dialog.inspect-dialog { max-width: 960px; width: 95vw; }
+.inspect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(90deg, rgba(0, 55, 145, 0.38), rgba(18, 22, 31, 0.96));
+}
+.inspect-head h3 { margin: 0; font-size: 16px; }
+.inspect-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+.inspect-summary { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #0d121c; display: flex; flex-direction: column; gap: 6px; }
+.inspect-radios { display: flex; gap: 12px; align-items: center; font-size: 12px; white-space: nowrap; }
+.inspect-radios label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; margin: 0; }
+.inspect-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.changelog-entry { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #0b1019; }
+.changelog-head { display: flex; gap: 6px; margin-bottom: 6px; }
+.changelog-text { margin: 0; padding: 6px 0 0; border: 0; background: transparent; max-height: 220px; font-size: 12px; line-height: 1.5; }
