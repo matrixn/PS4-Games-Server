@@ -1072,54 +1072,169 @@ async function library(){
 }
 async function login(){
  document.body.classList.add('auth-screen');
- heading.textContent='Sign in';
+ heading.textContent='';
  const qs=new URLSearchParams(location.search);
  const nextUrl=['/activate','/consoles','/saves','/library','/admin'].includes(qs.get('next'))?qs.get('next'):'/admin';
  if(qs.has('expired'))notify('Your session has expired. Please sign in again.',true);
  if(qs.has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');
  if(qs.has('error'))notify('Sign-in failed: '+qs.get('error'),true);
+
+ // Animated floating game covers backdrop (uses public local cover URLs only)
+ let backdrop=document.querySelector('.auth-backdrop');
+ if(!backdrop){
+  backdrop=el('div',undefined,'auth-backdrop');
+  backdrop.setAttribute('aria-hidden','true');
+  const vignette=el('div',undefined,'auth-vignette');
+  const orb1=el('div',undefined,'auth-orb auth-orb-1');
+  const orb2=el('div',undefined,'auth-orb auth-orb-2');
+  const grid=el('div',undefined,'auth-cover-grid');
+  backdrop.append(grid,orb1,orb2,vignette);
+  document.body.prepend(backdrop);
+  fetch('/api/v1/auth/wallpapers').then(r=>r.ok?r.json():[]).then(urls=>{
+   if(!Array.isArray(urls)||!urls.length)return;
+   const cols=5;
+   for(let c=0;c<cols;c++){
+    const col=el('div',undefined,'auth-cover-col '+(c%2===0?'dir-up':'dir-down'));
+    const track=el('div',undefined,'auth-cover-track');
+    const items=[];
+    for(let i=0;i<6;i++)items.push(urls[(c*3+i)%urls.length]);
+    for(const u of [...items,...items]){
+     const safe=safeURL(u);if(!safe)continue;
+     const img=el('img',undefined,'auth-cover-tile');
+     img.src=safe;img.loading='lazy';img.alt='';
+     img.onerror=()=>{img.style.visibility='hidden'};
+     track.append(img);
+    }
+    col.append(track);grid.append(col);
+   }
+  }).catch(()=>{});
+ }
+
  let providers={users_enabled:false,google_enabled:false,allow_registration:false};
  try{providers=await fetch('/api/v1/auth/providers').then(r=>r.json())}catch{}
- const wrap=el('div',undefined,'panel narrow');
- if(providers.google_enabled){
-  const gBtn=el('a','G  Continue with Google','google-btn');
-  gBtn.href='/api/v1/auth/google/start?next='+encodeURIComponent(nextUrl==='/admin'?'/consoles':nextUrl);
-  wrap.append(gBtn,el('div','or sign in with username / email','login-divider'));
- }
- const form=el('form');
- const user=field(form,providers.users_enabled?'Username or email':'Administrator username','','text');
- const pass=field(form,'Password','','password');
- user.autocomplete='username';pass.autocomplete='current-password';
- const submit=el('button','Sign in','primary');form.append(submit);
- form.onsubmit=async e=>{
-  e.preventDefault();
-  try{
-   const b=await api('auth/login','POST',{username:user.value,password:pass.value});
-   csrf=b.csrf;
-   if(qs.has('first')){try{await api('scan','POST',{force:false})}catch(e){if(!e.message.includes('already running'))throw e}}
-   location.href=nextUrl;
-  }catch(err){notify(err.message,true)}
- };
- wrap.append(form);
- if(providers.allow_registration){
-  const regDet=el('details');regDet.style.marginTop='16px';
-  regDet.append(el('summary','Create a new user account'));
-  const regForm=el('form');
-  const rName=field(regForm,'Display name','','text');
-  const rEmail=field(regForm,'Email','','email');
-  const rPass=field(regForm,'Password (min 12 chars)','','password');
-  regForm.append(el('button','Create account','primary'));
-  regForm.onsubmit=async e=>{
-   e.preventDefault();
+
+ const card=el('div',undefined,'auth-card');
+ const brandHead=el('div',undefined,'auth-brand');
+ const iconWrap=el('span',undefined,'brand-icon auth-icon');
+ const iconImg=el('img');iconImg.src='/playarr-icon.png';iconImg.width=48;iconImg.height=48;iconImg.alt='Playarr';
+ iconWrap.append(iconImg);
+ brandHead.append(iconWrap,el('h1','Playarr','auth-title'),el('p','Your PS4 Game Library & Cloud Saves','auth-subtitle'));
+ card.append(brandHead);
+
+ const showRegisterTab=Boolean(providers.allow_registration);
+ const tabBar=el('div',undefined,'auth-tabs');
+ const tabLogin=el('button','Sign In','auth-tab active');tabLogin.type='button';
+ const tabReg=el('button','Register','auth-tab');tabReg.type='button';
+ tabBar.append(tabLogin);
+ if(showRegisterTab)tabBar.append(tabReg);
+ if(showRegisterTab)card.append(tabBar);
+
+ // Helper for image-based math CAPTCHA (no text question exposed in DOM)
+ let activeCaptchaId='';
+ function makeCaptchaWidget(){
+  const box=el('div',undefined,'captcha-box');
+  const row=el('div',undefined,'captcha-row');
+  const img=el('img',undefined,'captcha-img');img.alt='Security check';
+  const refBtn=button('↻',()=>refresh(),'icon-btn captcha-refresh');
+  refBtn.title='New captcha image';
+  const ans=el('input',undefined,'captcha-input');
+  ans.type='text';ans.inputMode='numeric';ans.maxLength=4;ans.required=true;
+  ans.placeholder='Answer';ans.autocomplete='off';ans.setAttribute('aria-label','Captcha answer');
+  row.append(img,refBtn,ans);
+  const lbl=el('span','Solve the math image to verify you are human','captcha-label');
+  box.append(lbl,row);
+  async function refresh(){
+   ans.value='';
    try{
-    const b=await api('auth/register','POST',{name:rName.value.trim(),email:rEmail.value.trim(),password:rPass.value});
-    csrf=b.csrf;
-    location.href=nextUrl==='/admin'?'/consoles':nextUrl;
-   }catch(err){notify(err.message,true)}
-  };
-  regDet.append(regForm);wrap.append(regDet);
+    const res=await fetch('/api/v1/auth/captcha',{cache:'no-store'});
+    if(!res.ok)return;
+    const d=await res.json();
+    activeCaptchaId=d.id||'';
+    img.src=d.image_url+'?t='+Date.now();
+   }catch{}
+  }
+  return {box,ans,refresh,getId:()=>activeCaptchaId};
  }
- content.append(wrap);
+ const loginCap=makeCaptchaWidget();
+ const regCap=makeCaptchaWidget();
+
+ // Tab 1: Manual Sign In form
+ const loginForm=el('form',undefined,'auth-form');
+ const user=field(loginForm,providers.users_enabled?'Username or email':'Administrator username','','text');
+ const pass=field(loginForm,'Password','','password');
+ user.autocomplete='username';pass.autocomplete='current-password';user.required=true;pass.required=true;
+ loginForm.append(loginCap.box);
+ const loginBtn=el('button','Sign In','primary auth-submit');loginBtn.type='submit';
+ loginForm.append(loginBtn);
+ loginForm.onsubmit=async e=>{
+  e.preventDefault();loginBtn.disabled=true;
+  try{
+   const b=await api('auth/login','POST',{
+    username:user.value,password:pass.value,
+    captcha_id:loginCap.getId(),captcha_answer:loginCap.ans.value.trim()
+   });
+   csrf=b.csrf;
+   if(qs.has('first')){try{await api('scan','POST',{force:false})}catch(ex){if(!ex.message.includes('already running'))throw ex}}
+   location.href=b.role==='user'?(nextUrl==='/admin'?'/consoles':nextUrl):nextUrl;
+  }catch(err){
+   notify(err.message,true);
+   await loginCap.refresh();
+  }finally{loginBtn.disabled=false}
+ };
+
+ // Tab 2: Manual Registration form
+ const regForm=el('form',undefined,'auth-form');regForm.hidden=true;
+ const rName=field(regForm,'Display name','','text');rName.required=true;
+ const rEmail=field(regForm,'Email address','','email');rEmail.required=true;rEmail.autocomplete='email';
+ const rPass=field(regForm,'Password (min 12 chars)','','password');rPass.required=true;rPass.autocomplete='new-password';
+ regForm.append(regCap.box);
+ const regBtn=el('button','Create Account','primary auth-submit');regBtn.type='submit';
+ regForm.append(regBtn);
+ regForm.onsubmit=async e=>{
+  e.preventDefault();regBtn.disabled=true;
+  try{
+   const b=await api('auth/register','POST',{
+    name:rName.value.trim(),email:rEmail.value.trim(),password:rPass.value,
+    captcha_id:regCap.getId(),captcha_answer:regCap.ans.value.trim()
+   });
+   csrf=b.csrf;
+   location.href=nextUrl==='/admin'?'/consoles':nextUrl;
+  }catch(err){
+   notify(err.message,true);
+   await regCap.refresh();
+  }finally{regBtn.disabled=false}
+ };
+
+ function switchTab(which){
+  const isLogin=which==='login';
+  tabLogin.classList.toggle('active',isLogin);
+  tabReg.classList.toggle('active',!isLogin);
+  loginForm.hidden=!isLogin;
+  regForm.hidden=isLogin;
+  if(isLogin)loginCap.refresh();else regCap.refresh();
+ }
+ tabLogin.onclick=()=>switchTab('login');
+ tabReg.onclick=()=>switchTab('register');
+ if(qs.get('tab')==='register'&&showRegisterTab)switchTab('register');
+ else await loginCap.refresh();
+
+ card.append(loginForm,regForm);
+
+ // Google OAuth buttons placed cleanly below the form (auto-creates account if new)
+ if(providers.google_enabled){
+  const target=encodeURIComponent(nextUrl==='/admin'?'/consoles':nextUrl);
+  const gHref='/api/v1/auth/google/start?next='+target;
+  card.append(el('div','or continue with Google','login-divider'));
+  const gRow=el('div',undefined,'google-actions');
+  const gLogin=el('a',undefined,'google-btn');gLogin.href=gHref;
+  gLogin.append(el('span','G','google-g'),el('span','Login with Google'));
+  const gReg=el('a',undefined,'google-btn google-btn-alt');gReg.href=gHref;
+  gReg.append(el('span','G','google-g'),el('span','Register with Google'));
+  gRow.append(gLogin,gReg);
+  card.append(gRow);
+  card.append(el('p','New Google accounts are created automatically on first sign-in.','auth-hint'));
+ }
+ content.append(card);
 }
 
 let sessionExpiryTimer=null,sessionExpiresMs=0;

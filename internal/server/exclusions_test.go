@@ -51,7 +51,8 @@ func TestExclusionAuthenticationCSRFFeedAndRestart(t *testing.T) {
 	if w := request(t, h, "PUT", "/api/v1/exclusions", body, setupResponse.Result().Cookies()[0], setupSession.CSRF); w.Code != 403 {
 		t.Fatal("setup session changed favorites", w.Code)
 	}
-	cookie, token := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "exclusion test password"}, nil, ""))
+	cid, cans := testCaptcha(t, a)
+	cookie, token := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "exclusion test password", "captcha_id": cid, "captcha_answer": cans}, nil, ""))
 	if w := request(t, h, "PUT", "/api/v1/exclusions", body, cookie, ""); w.Code != 403 {
 		t.Fatal("missing CSRF", w.Code)
 	}

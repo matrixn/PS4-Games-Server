@@ -81,7 +81,8 @@ func TestSetupAuthCSRFSettingsAndThrottle(t *testing.T) {
 	if a.SetupToken() != "" || request(t, h, "POST", "/api/v1/setup/open", map[string]string{"token": token}, nil, "").Code != 403 {
 		t.Fatal("token reused")
 	}
-	cookie, csrf = authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "very long test password"}, nil, ""))
+	cid, cans := testCaptcha(t, a)
+	cookie, csrf = authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "very long test password", "captcha_id": cid, "captcha_answer": cans}, nil, ""))
 	w = request(t, h, "GET", "/api/v1/settings", nil, cookie, "")
 	if strings.Contains(w.Body.String(), "pbkdf2") || strings.Contains(w.Body.String(), "very long") {
 		t.Fatal("secret exposed")
@@ -549,7 +550,8 @@ func TestPendingMappingEditPreservesPublishedDownloads(t *testing.T) {
 	}
 	<-gate.entered
 	h := a.Handler(false)
-	cookie, token := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "mapping test password"}, nil, ""))
+	cid, cans := testCaptcha(t, a)
+	cookie, token := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "mapping test password", "captcha_id": cid, "captcha_answer": cans}, nil, ""))
 	edited := c
 	edited.Mappings = []config.Mapping{{ID: "main", Path: root, Category: "games", Enabled: false}}
 	w := request(t, h, "PUT", "/api/v1/settings", edited, cookie, token)

@@ -105,6 +105,7 @@ type App struct {
 	token       string
 	sessions    map[string]session
 	attempts    map[string]attempt
+	captchas    map[string]captchaEntry
 	streamCache map[string]cachedStream
 	videoBusy   map[string]bool
 	videoMu     sync.Mutex
@@ -720,6 +721,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.consoleSync(w, r)
 		return
 	}
+	if route == "auth/captcha" && r.Method == "GET" {
+		a.newCaptcha(w, r)
+		return
+	}
+	if strings.HasPrefix(route, "auth/captcha/") && strings.HasSuffix(route, ".png") && r.Method == "GET" {
+		a.serveCaptchaPNG(w, r)
+		return
+	}
+	if route == "auth/wallpapers" && r.Method == "GET" {
+		a.authWallpapers(w, r)
+		return
+	}
 	if route == "auth/providers" && r.Method == "GET" {
 		a.authProviders(w, r)
 		return
@@ -1128,8 +1141,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		CaptchaID     string `json:"captcha_id"`
+		CaptchaAnswer string `json:"captcha_answer"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -1155,6 +1170,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	a.attempts[ip] = x
 	c := a.cfg
 	a.mu.Unlock()
+	if !a.verifyCaptcha(b.CaptchaID, b.CaptchaAnswer) {
+		fail(w, 400, "invalid captcha answer; please try again")
+		return
+	}
 	if !c.Configured || b.Username != c.Admin.Username || !config.Verify(c.Admin.Hash, b.Password) {
 		if c.Users.Enabled {
 			a.mu.Lock()

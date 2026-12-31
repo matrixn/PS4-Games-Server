@@ -325,11 +325,17 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		Email    string `json:"email"`
-		Name     string `json:"name"`
-		Password string `json:"password"`
+		Email         string `json:"email"`
+		Name          string `json:"name"`
+		Password      string `json:"password"`
+		CaptchaID     string `json:"captcha_id"`
+		CaptchaAnswer string `json:"captcha_answer"`
 	}
 	if !decode(w, r, &b) {
+		return
+	}
+	if !a.verifyCaptcha(b.CaptchaID, b.CaptchaAnswer) {
+		fail(w, 400, "invalid captcha answer; please try again")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(b.Email))

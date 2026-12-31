@@ -33,8 +33,8 @@ func TestDevicePairingConsolesAndSaveBackups(t *testing.T) {
 	h := a.Handler(false)
 
 	// 1. Register two users: Alice and Bob.
-	aliceCookie, aliceCSRF := registerTestUser(t, h, "alice@example.com", "Alice", "alice-password-123")
-	bobCookie, bobCSRF := registerTestUser(t, h, "bob@example.com", "Bob", "bob-password-123")
+	aliceCookie, aliceCSRF := registerTestUser(t, a, h, "alice@example.com", "Alice", "alice-password-123")
+	bobCookie, bobCSRF := registerTestUser(t, a, h, "bob@example.com", "Bob", "bob-password-123")
 	_ = bobCSRF
 
 	// 2. PS4 console requests a pairing code.
@@ -139,8 +139,10 @@ func TestDevicePairingConsolesAndSaveBackups(t *testing.T) {
 	}
 
 	// 11. Admin login sees primary setup admin in /api/v1/users, can create/promote users, and cannot delete primary admin.
+	adminCapID, adminCapAns := testCaptcha(t, a)
 	adminCookie, adminCSRF := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{
 		"username": "admin", "password": "admin-test-password-123",
+		"captcha_id": adminCapID, "captcha_answer": adminCapAns,
 	}, nil, ""))
 	usersList := request(t, h, "GET", "/api/v1/users", nil, adminCookie, adminCSRF)
 	if usersList.Code != 200 || !bytes.Contains(usersList.Body.Bytes(), []byte(`"admin-setup"`)) || !bytes.Contains(usersList.Body.Bytes(), []byte(`"primary":true`)) {
@@ -175,10 +177,39 @@ func TestDevicePairingConsolesAndSaveBackups(t *testing.T) {
 	}
 }
 
-func registerTestUser(t *testing.T, h http.Handler, email, name, password string) (*http.Cookie, string) {
+func testCaptcha(t *testing.T, a *App) (string, string) {
 	t.Helper()
+	h := a.Handler(false)
+	w := request(t, h, "GET", "/api/v1/auth/captcha", nil, nil, "")
+	if w.Code != 200 {
+		t.Fatalf("captcha issue failed: %d %s", w.Code, w.Body.String())
+	}
+	var res struct {
+		ID       string `json:"id"`
+		ImageURL string `json:"image_url"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.ID == "" {
+		t.Fatalf("invalid captcha response: %s", w.Body.String())
+	}
+	imgW := request(t, h, "GET", res.ImageURL, nil, nil, "")
+	if imgW.Code != 200 || imgW.Header().Get("Content-Type") != "image/png" || !bytes.HasPrefix(imgW.Body.Bytes(), []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatalf("expected valid PNG captcha image, got %d %q", imgW.Code, imgW.Header().Get("Content-Type"))
+	}
+	a.mu.Lock()
+	ans := a.captchas[res.ID].Answer
+	a.mu.Unlock()
+	if ans == "" {
+		t.Fatal("missing captcha answer in store")
+	}
+	return res.ID, ans
+}
+
+func registerTestUser(t *testing.T, a *App, h http.Handler, email, name, password string) (*http.Cookie, string) {
+	t.Helper()
+	cid, cans := testCaptcha(t, a)
 	w := request(t, h, "POST", "/api/v1/auth/register", map[string]string{
 		"email": email, "name": name, "password": password,
+		"captcha_id": cid, "captcha_answer": cans,
 	}, nil, "")
 	if w.Code != 201 {
 		t.Fatalf("register %s failed: %d %s", email, w.Code, w.Body.String())
@@ -188,4 +219,35 @@ func registerTestUser(t *testing.T, h http.Handler, email, name, password string
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &res)
 	return w.Result().Cookies()[0], res.CSRF
+}
+
+func TestCaptchaRejectedWhenWrongOrReplayed(t *testing.T) {
+	c := config.Defaults()
+	c.DataDir = t.TempDir()
+	c.PublicURL = "http://nas:8080"
+	c.Configured = true
+	c.Admin.Username = "admin"
+	hash, _ := config.Hash("admin-test-password-123")
+	c.Admin.Hash = hash
+	a, err := New(t.Context(), t.TempDir()+"/config.json", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	h := a.Handler(false)
+	cid, cans := testCaptcha(t, a)
+	// Wrong answer consumes single-use challenge.
+	if w := request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "admin", "password": "admin-test-password-123",
+		"captcha_id": cid, "captcha_answer": "999",
+	}, nil, ""); w.Code != 400 {
+		t.Fatalf("expected 400 on wrong captcha, got %d", w.Code)
+	}
+	// Replay of the same challenge with the real answer must still fail.
+	if w := request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "admin", "password": "admin-test-password-123",
+		"captcha_id": cid, "captcha_answer": cans,
+	}, nil, ""); w.Code != 400 {
+		t.Fatalf("expected 400 on replayed captcha, got %d", w.Code)
+	}
 }

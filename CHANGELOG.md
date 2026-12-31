@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.46
+
+- Redesign `/login` as a centered glassmorphic card over an animated floating game-cover backdrop (`GET /api/v1/auth/wallpapers`, falling back to glowing orbs when empty) with the Playarr icon and wordmark.
+- Split manual authentication into two crisp tabs (**Sign In** default, **Register** second tab) instead of a collapsed link below the form.
+- Place **Login with Google** and **Register with Google** buttons clearly below the form (Google OAuth auto-creates new accounts on first sign-in).
+- Add pure-Go server-side **PNG Math CAPTCHA** (`internal/server/captcha.go`: `GET /api/v1/auth/captcha`, `GET /api/v1/auth/captcha/<id>.png`) rendering wavy, noised `a+b=?` images — single-use, 5 min TTL, enforced on manual login and registration with auto-refresh on failure.
+- Update server tests to solve generated CAPTCHAs and verify rejection of wrong/replayed answers (`TestCaptchaRejectedWhenWrongOrReplayed`).
+
 ## 0.2.45
 
 - Fix env var parsing in `internal/config/config.go` for `PS4_USERS_ENABLED`, `PS4_USERS_ALLOW_REGISTRATION` (booleans), and `PS4_USERS_SESSION_TIMEOUT_MINUTES` (integer) so Docker containers no longer fail with `invalid PS4_USERS_ENABLED` / `invalid PS4_USERS_ALLOW_REGISTRATION`.
