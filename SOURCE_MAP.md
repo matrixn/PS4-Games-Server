@@ -45,6 +45,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/metadata/map.go`
 - `internal/metadata/metadata.go`
 - `internal/metadata/metadata_test.go`
+- `internal/ps4/filename.go`
+- `internal/ps4/filename_test.go`
 - `internal/ps4/imagecache.go`
 - `internal/ps4/imagecache_test.go`
 - `internal/ps4/pkg.go`

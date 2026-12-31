@@ -422,13 +422,43 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
   if(!items.length){
    const p=el('p',emptyText,'muted');p.style.padding='14px 18px';p.style.margin='0';sec.append(p);
   }else{
-   const tbl=el('table',undefined,'sonarr-table');
-   tbl.innerHTML='<thead><tr><th>Name</th><th>Version</th><th>Size</th><th>Action</th></tr></thead>';
+   const tbl=el('table',undefined,'sonarr-table pkg-table');
+   tbl.innerHTML=`<thead><tr><th>${t('details.col_package','Name / File / Path')}</th><th>${t('details.col_version','Version')}</th><th>${t('details.col_size','Size')}</th><th>${t('details.col_actions','Action')}</th></tr></thead>`;
    const tb=el('tbody');
    for(const item of items){
     const tr=el('tr');
-    tr.append(el('td',item.name),el('td',item.version||'—'),el('td',formatSize(item.size)));
-    const tdAct=el('td');tdAct.append(button('Copy URL',()=>copy(item.package_url),'icon-btn'));
+    const fi=item.file_info||{};
+    const loc=fi.relative_path?((fi.mapping?`/${fi.mapping}/`:'')+fi.relative_path):gameLocation(item);
+    const fname=fi.file_name||(loc?loc.split('/').pop():'');
+    const tdName=el('td',undefined,'pkg-cell');
+    const titleText=fi.label&&!String(item.name||'').toLowerCase().includes(fi.label.toLowerCase())?`${item.name} — ${fi.label}`:item.name;
+    tdName.append(el('div',titleText,'pkg-title'));
+    if(fi.tags&&fi.tags.length){
+     const tagsEl=el('div',undefined,'pkg-tags');
+     for(const tag of fi.tags){
+      const low=tag.toLowerCase();
+      let cls='pkg-tag';
+      if(low.includes('backport')||low.startsWith('fw '))cls+=' fw';
+      else if(low.includes('fix'))cls+=' fix';
+      else if(low==='text + voice'||low==='voice'||low==='text'||['rus','eng','fr','de','es','it','pt','pl','jpn','ukr','ro'].includes(low))cls+=' lang';
+      else if(low==='fxd'||low==='repack'||low.startsWith('pre-order'))cls+=' warn';
+      tagsEl.append(el('span',tag,cls));
+     }
+     tdName.append(tagsEl);
+    }
+    if(fname)tdName.append(el('div',`📄 ${fname}`,'pkg-file'));
+    if(loc)tdName.append(el('div',`📁 ${loc}`,'pkg-path'));
+    const verStr=item.version||(fi.parsed_version?fi.parsed_version:'—');
+    const tdVer=el('td',verStr);
+    if(fi.app_version&&fi.base_version&&fi.app_version!==fi.base_version){
+     tdVer.append(el('div',`${fi.base_version} → ${fi.app_version}`,'pkg-path'));
+    }
+    tr.append(tdName,tdVer,el('td',formatSize(item.size)));
+    const tdAct=el('td');
+    const actWrap=el('div',undefined,'row-actions');
+    actWrap.append(button('Copy URL',()=>copy(item.package_url),'icon-btn'));
+    if(loc)actWrap.append(button(t('details.copy_path','Copy Path'),()=>copy(loc),'icon-btn'));
+    tdAct.append(actWrap);
     tr.append(tdAct);tb.append(tr);
    }
    tbl.append(tb);sec.append(tbl);

@@ -36,6 +36,7 @@ type Record struct {
 	Excluded        bool           `json:"is_excluded"`
 	Firmware        *string        `json:"min_fw"`
 	CoverURL        *string        `json:"cover_url"`
+	FileInfo        *ps4.FileMeta  `json:"file_info,omitempty"`
 	IGDB            map[string]any `json:"igdb,omitempty"`
 }
 type Cached struct {
@@ -582,7 +583,9 @@ func RecordFor(c config.Config, v Cached, meta map[string]map[string]any) Record
 		rel, _ := filepath.Rel(c.CoversDir(), p)
 		cover = c.Downloads() + "/covers/" + Escape(rel)
 	}
-	return Record{ps4.Region(v.Package.ContentID), ptr(v.Package.TitleID), ptr(v.Package.ContentID), ps4.Classify(v.Package.Category, v.Category), ptr(v.Package.Category), v.Package.Title, v.Package.Version, v.Release, strconv.FormatInt(v.Size, 10), false, false, v.Package.Firmware, &cover, meta[v.Package.TitleID]}
+	pkgType := ps4.Classify(v.Package.Category, v.Category)
+	fi := ps4.ParseFilename(v.Mapping, v.Relative, pkgType)
+	return Record{ps4.Region(v.Package.ContentID), ptr(v.Package.TitleID), ptr(v.Package.ContentID), pkgType, ptr(v.Package.Category), v.Package.Title, v.Package.Version, v.Release, strconv.FormatInt(v.Size, 10), false, false, v.Package.Firmware, &cover, &fi, meta[v.Package.TitleID]}
 }
 func Catalogs(c config.Config, entries []Cached, meta map[string]map[string]any) map[string]Catalog {
 	out := map[string]Catalog{}

@@ -877,3 +877,25 @@ body.details-open #message { margin: 12px 24px 0; }
   border-radius: 5px;
   color: #cbd5e1;
 }
+
+/* Updates / DLC parsed filename metadata */
+.pkg-cell { max-width: 680px; }
+.pkg-title { font-weight: 600; color: var(--ink); line-height: 1.35; }
+.pkg-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0 4px; }
+.pkg-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+.pkg-tag.fw { background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc; }
+.pkg-tag.fix { background: rgba(74, 222, 128, 0.14); border-color: rgba(74, 222, 128, 0.38); color: #86efac; }
+.pkg-tag.lang { background: rgba(167, 139, 250, 0.15); border-color: rgba(167, 139, 250, 0.4); color: #c4b5fd; }
+.pkg-tag.warn { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.38); color: #fde68a; }
+.pkg-file { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #dbeafe; margin-top: 3px; word-break: break-all; }
+.pkg-path { font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); word-break: break-all; }

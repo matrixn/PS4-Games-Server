@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.40
+
+- Add `ps4.ParseFilename()` (`internal/ps4/filename.go`) to extract structured metadata from real-world PKG paths and filenames: `file_name`, `relative_path`, `mapping`, `kind`, `label`, `parsed_version`, `app_version`, `base_version`, `firmware_target`, `backport`, `fix`, `fxd`, `repack`, `preorder`, `languages`, `content_scope` (`Text` / `Voice` / `Text + Voice`), `release_group`, and display `tags`.
+- Include `file_info` on every catalog record in `/feeds/<category>` and `/api/v1/library` (additive, backward compatible).
+- Display filename, full relative path, parsed label, version delta (`base → app`), colored metadata badges, and a `Copy Path` button in the Updates and DLC tables on the Game Details page.
+- Add unit tests covering real filenames from the live feed (`internal/ps4/filename_test.go`).
+- Add EN/RO translations for the new Updates/DLC table columns and `Copy Path`.
+
 ## 0.2.38
 
 - Serve cached local `/covers/...` URLs in both `/api/v1/library` and `/feeds/<category>` when valid image files exist on disk (`withLocalCovers`).
