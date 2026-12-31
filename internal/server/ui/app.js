@@ -1242,7 +1242,17 @@ async function login(){
  recLink.href='/recovery';
  recLinkWrap.append(recLink);
  card.append(recLinkWrap);
- content.append(card);
+ // Mount 2-column stage with the ingenious GoldHEN Setup Guide CTA before/beside Login
+ const stage=el('div',undefined,'auth-stage');
+ document.body.classList.add('auth-stage-wide');
+ if(typeof window.playarrBuildLoginCTA==='function'){
+  try{
+   const ctaCard=await window.playarrBuildLoginCTA();
+   stage.append(ctaCard);
+  }catch{}
+ }
+ stage.append(card);
+ content.append(stage);
 }
 
 function attachAuthBackdrop(){
@@ -2187,4 +2197,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/confirm-code')await confirmCodePage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/guide'&&typeof window.playarrGuidePage==='function')await window.playarrGuidePage();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/confirm-code')await confirmCodePage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

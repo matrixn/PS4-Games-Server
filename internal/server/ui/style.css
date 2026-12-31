@@ -1027,3 +1027,137 @@ body.auth-screen #message { max-width: none; margin: 0 0 12px; }
   .google-actions { grid-template-columns: 1fr; }
   .captcha-row { flex-wrap: wrap; }
 }
+
+/* Login 2-Column Spotlight Stage + Setup Guide CTA */
+body.auth-screen.auth-stage-wide main { max-width: 980px; }
+.auth-stage { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 24px; align-items: stretch; }
+.guide-cta-card {
+  position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: space-between;
+  padding: 28px 26px; border-radius: 20px; overflow: hidden;
+  background: linear-gradient(155deg, rgba(0, 55, 145, 0.52) 0%, rgba(11, 20, 38, 0.88) 58%, rgba(7, 13, 25, 0.94) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.12) inset;
+  backdrop-filter: blur(20px);
+}
+.guide-cta-kicker, .guide-hero-badge {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
+  color: #7dd3fc; background: rgba(14, 165, 233, 0.16); border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.guide-pulse-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #38bdf8;
+  box-shadow: 0 0 10px #38bdf8; animation: guidePulse 1.8s ease-in-out infinite;
+}
+@keyframes guidePulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.55; } }
+.guide-cta-title { margin: 16px 0 8px; font-size: 26px; line-height: 1.18; font-weight: 800; color: #f8fafc; letter-spacing: -0.02em; }
+.guide-cta-body { margin: 0 0 18px; font-size: 13.5px; line-height: 1.55; color: #cbd5e1; }
+.guide-cta-fan { position: relative; height: 150px; margin: 4px 0 18px; display: flex; align-items: center; justify-content: center; }
+.guide-fan-img {
+  position: absolute; width: 58%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px;
+  border: 1px solid rgba(125, 211, 252, 0.35); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.6);
+  transition: transform .25s ease;
+}
+.guide-fan-img.fan-left { transform: translateX(-34%) rotate(-8deg) scale(0.86); z-index: 1; opacity: 0.85; }
+.guide-fan-img.fan-center { transform: translateY(-4px) scale(1); z-index: 3; }
+.guide-fan-img.fan-right { transform: translateX(34%) rotate(8deg) scale(0.86); z-index: 2; opacity: 0.85; }
+.guide-cta-card:hover .guide-fan-img.fan-left { transform: translateX(-44%) rotate(-12deg) scale(0.9); }
+.guide-cta-card:hover .guide-fan-img.fan-right { transform: translateX(44%) rotate(12deg) scale(0.9); }
+.guide-cta-card:hover .guide-fan-img.fan-center { transform: translateY(-8px) scale(1.04); }
+.guide-cta-rel { font-size: 12.5px; color: #94a3b8; margin-bottom: 12px; }
+.guide-cta-rel strong { color: #86efac; }
+.guide-cta-btn {
+  display: block; text-align: center; padding: 13px 18px; border-radius: 11px;
+  background: linear-gradient(135deg, #0070D1 0%, #0ea5e9 100%);
+  color: #fff; font-weight: 800; font-size: 14px; text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 112, 209, 0.45); transition: transform .15s, box-shadow .15s;
+}
+.guide-cta-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(14, 165, 233, 0.55); }
+.guide-cta-flags { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; }
+.guide-flag-mini {
+  display: inline-flex; padding: 5px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(7, 12, 22, 0.6); transition: transform .12s, border-color .12s;
+}
+.guide-flag-mini.active, .guide-flag-mini:hover { border-color: #38bdf8; transform: translateY(-2px); }
+
+/* Multilingual /guide Page */
+body.auth-screen.guide-screen { background: radial-gradient(circle at 18% 10%, #0b2654 0%, #050912 50%, #03060c 100%); }
+body.auth-screen.guide-screen .main-wrap { justify-content: flex-start; }
+body.auth-screen.guide-screen main { max-width: 1120px; padding: 26px 20px 60px; }
+.guide-shell { display: flex; flex-direction: column; gap: 22px; }
+.guide-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.guide-back-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px;
+  color: #e2e8f0; text-decoration: none; font-size: 13px; font-weight: 600;
+  background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.guide-back-btn:hover { border-color: #38bdf8; color: #fff; }
+.guide-lang-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.guide-auto-pill { font-size: 11px; color: #7dd3fc; padding: 4px 10px; border-radius: 999px; background: rgba(14, 165, 233, 0.14); border: 1px solid rgba(56, 189, 248, 0.3); }
+.guide-lang-switcher { display: flex; flex-wrap: wrap; gap: 6px; }
+.guide-flag-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22); background: rgba(15, 23, 42, 0.75);
+  color: #cbd5e1; font-size: 12px; font-weight: 700; cursor: pointer; transition: all .15s;
+}
+.guide-flag-btn:hover { border-color: #38bdf8; color: #fff; }
+.guide-flag-btn.active { background: linear-gradient(135deg, #0070D1, #0ea5e9); border-color: transparent; color: #fff; }
+.guide-hero { text-align: center; padding: 8px 0 6px; }
+.guide-hero-title { margin: 14px 0 10px; font-size: clamp(28px, 4vw, 42px); font-weight: 800; letter-spacing: -0.025em; color: #f8fafc; }
+.guide-hero-sub { margin: 0 auto; max-width: 720px; font-size: 15px; line-height: 1.6; color: #94a3b8; }
+
+.guide-release-card {
+  display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 20px; align-items: center;
+  padding: 20px 22px; border-radius: 16px;
+  background: rgba(13, 21, 36, 0.86); border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+}
+.guide-rel-kicker { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #7dd3fc; font-weight: 700; margin-bottom: 6px; }
+.guide-rel-main { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 16px; color: #f8fafc; }
+.guide-rel-tag { font: 800 22px ui-monospace, Menlo, monospace; color: #38bdf8; }
+.guide-rel-meta { margin-top: 6px; font-size: 12.5px; color: #94a3b8; word-break: break-word; }
+.guide-rel-notes { margin-top: 10px; font-size: 12px; color: #cbd5e1; }
+.guide-rel-notes summary { cursor: pointer; color: #7dd3fc; }
+.guide-rel-notes pre { margin: 8px 0 0; padding: 10px; border-radius: 8px; background: #070d19; border: 1px solid #1e293b; white-space: pre-wrap; max-height: 180px; overflow: auto; }
+.guide-rel-actions { display: flex; flex-direction: column; gap: 10px; }
+.guide-dl-btn {
+  display: block; text-align: center; padding: 11px 16px; border-radius: 10px; font-weight: 700; font-size: 13.5px; text-decoration: none;
+}
+.guide-dl-btn.primary { background: linear-gradient(135deg, #0070D1, #0ea5e9); color: #fff; box-shadow: 0 6px 20px rgba(0, 112, 209, 0.4); }
+.guide-dl-btn.secondary { background: rgba(255, 255, 255, 0.08); color: #f8fafc; border: 1px solid rgba(255, 255, 255, 0.2); }
+.guide-url-box { padding: 10px 12px; border-radius: 10px; background: #070d19; border: 1px solid #1e2e4a; }
+.guide-url-lbl { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin-bottom: 5px; }
+.guide-url-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-url-row code { font-size: 12.5px; color: #7ae5e0; word-break: break-all; }
+
+.guide-steps { display: flex; flex-direction: column; gap: 20px; }
+.guide-step-card {
+  display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 24px; align-items: center;
+  padding: 20px; border-radius: 18px;
+  background: rgba(13, 21, 36, 0.84); border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+}
+.guide-step-card.reverse .guide-step-media { order: 2; }
+.guide-step-media { position: relative; cursor: zoom-in; border-radius: 12px; overflow: hidden; border: 1px solid rgba(56, 189, 248, 0.25); background: #060b16; }
+.guide-step-media img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; transition: transform .25s ease; }
+.guide-step-media:hover img { transform: scale(1.03); }
+.guide-zoom-hint { position: absolute; right: 10px; bottom: 10px; padding: 4px 9px; border-radius: 999px; font-size: 10.5px; color: #e2e8f0; background: rgba(5, 9, 18, 0.78); border: 1px solid rgba(255, 255, 255, 0.16); }
+.guide-step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.guide-step-num { font: 800 13px ui-monospace, Menlo, monospace; padding: 4px 10px; border-radius: 8px; background: linear-gradient(135deg, #0070D1, #0ea5e9); color: #fff; }
+.guide-step-tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #7dd3fc; }
+.guide-step-info h2 { margin: 0 0 8px; font-size: 21px; color: #f8fafc; }
+.guide-step-desc { margin: 0 0 12px; font-size: 14px; line-height: 1.55; color: #cbd5e1; }
+.guide-step-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.5; color: #e2e8f0; }
+.guide-code { padding: 1px 6px; border-radius: 5px; background: rgba(14, 165, 233, 0.14); color: #7ae5e0; font: 12px ui-monospace, Menlo, monospace; }
+.guide-code-block { margin-top: 14px; border-radius: 10px; background: #070d19; border: 1px solid #1e2e4a; overflow: hidden; }
+.guide-code-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; font-size: 11px; color: #94a3b8; border-bottom: 1px solid #1e2e4a; }
+.guide-code-block pre { margin: 0; padding: 10px 12px; font: 11.5px/1.5 ui-monospace, Menlo, monospace; color: #cbd5e1; overflow-x: auto; }
+
+dialog.guide-lightbox { max-width: 94vw; width: 1040px; padding: 0; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); background: #070d19; color: #f8fafc; }
+dialog.guide-lightbox::backdrop { background: rgba(2, 6, 14, 0.86); backdrop-filter: blur(6px); }
+.guide-lightbox-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #1e2e4a; font-weight: 700; }
+dialog.guide-lightbox img { display: block; width: 100%; height: auto; }
+
+@media (max-width: 900px) {
+  .auth-stage, .guide-release-card, .guide-step-card { grid-template-columns: 1fr; }
+  .guide-step-card.reverse .guide-step-media { order: 0; }
+}

@@ -177,7 +177,8 @@ func (a *App) Schedule() {
 func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 	last := started
 	lastImageCache := started
-	lastVideoCache := started.Add(-57 * time.Minute) // Run initial 1080p pre-cache ~3 min after startup
+	lastVideoCache := started.Add(-57 * time.Minute)  // Run initial 1080p pre-cache ~3 min after startup
+	lastClientSync := started.Add(-358 * time.Minute) // Check GitHub latest client PKG ~2 min after startup
 	lastLogPrune := started
 	if c := a.Config(); c.Configured && c.Scan.Startup {
 		a.Engine().Start(a.ctx, c, false)
@@ -204,6 +205,10 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 			if c.Configured && now.Sub(lastVideoCache) >= time.Hour {
 				lastVideoCache = now
 				go a.cacheVideosTask(a.ctx, c, false)
+			}
+			if now.Sub(lastClientSync) >= 6*time.Hour {
+				lastClientSync = now
+				go a.syncClientReleaseTask(a.ctx, c, false)
 			}
 			if now.Sub(lastLogPrune) >= 6*time.Hour {
 				lastLogPrune = now
@@ -567,7 +572,11 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			fail(w, 405, "GET or HEAD required")
 			return
 		}
-		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/recovery" || p == "/confirm-code" || p == "/verify" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
+		if p == "/downloads/playarr-client.pkg" {
+			a.clientReleaseDownload(w, r)
+			return
+		}
+		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/recovery" || p == "/confirm-code" || p == "/verify" || p == "/guide" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
 			c := a.Config()
 			needAuth := p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" || (c.Users.Enabled && (p == "/" || p == "/library"))
 			if needAuth {
@@ -588,9 +597,16 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.asset(w, r, "index.html")
 			return
 		}
-		if p == "/app.js" || p == "/style.css" || p == "/fallback.svg" || p == "/playarr-icon.png" || p == "/lang/en.json" || p == "/lang/ro.json" {
+		if p == "/app.js" || p == "/guide.js" || p == "/style.css" || p == "/fallback.svg" || p == "/playarr-icon.png" || p == "/lang/en.json" || p == "/lang/ro.json" {
 			a.asset(w, r, p[1:])
 			return
+		}
+		if strings.HasPrefix(p, "/guide/") {
+			name := strings.TrimPrefix(p, "/guide/")
+			if reSafeGuideAsset.MatchString(name) {
+				a.asset(w, r, "guide/"+name)
+				return
+			}
 		}
 		category := strings.TrimSuffix(strings.TrimPrefix(p, "/"), ".json")
 		if strings.HasPrefix(category, "feeds/") {
@@ -624,6 +640,8 @@ func (a *App) asset(w http.ResponseWriter, r *http.Request, name string) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	case ".png":
 		w.Header().Set("Content-Type", "image/png")
+	case ".jpg", ".jpeg":
+		w.Header().Set("Content-Type", "image/jpeg")
 	case ".svg":
 		w.Header().Set("Content-Type", "image/svg+xml")
 	case ".json":
@@ -744,6 +762,14 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "auth/wallpapers" && r.Method == "GET" {
 		a.authWallpapers(w, r)
+		return
+	}
+	if route == "client/release" && r.Method == "GET" {
+		a.clientReleaseAPI(w, r)
+		return
+	}
+	if route == "guide/lang" && r.Method == "GET" {
+		a.guideLangAPI(w, r)
 		return
 	}
 	if route == "auth/providers" && r.Method == "GET" {
@@ -1048,7 +1074,19 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				{"id": "migrate-videos", "name": "Migrate MP4s & Build HLS (One-Time)", "interval": "One-time", "endpoint": "tasks/migrate-videos", "force": false, "status": a.taskSnapshot("migrate-videos")},
 				{"id": "cache-videos", "name": "Verify & Build Missing HLS (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false, "status": a.taskSnapshot("cache-videos")},
 				{"id": "cache-videos-force", "name": "Force Rebuild All HLS (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true, "status": a.taskSnapshot("cache-videos-force")},
+				{"id": "sync-client-pkg", "name": "Sync Latest Playarr Client PKG (GitHub)", "interval": "Every 6 hours / After startup", "endpoint": "tasks/sync-client-pkg", "force": false, "status": a.taskSnapshot("sync-client-pkg")},
+				{"id": "sync-client-pkg-force", "name": "Force Re-download Client PKG (GitHub)", "interval": "Manual", "endpoint": "tasks/sync-client-pkg", "force": true, "status": a.taskSnapshot("sync-client-pkg-force")},
 			})
+			return
+		}
+	case "tasks/sync-client-pkg":
+		if r.Method == "POST" {
+			var b struct {
+				Force bool `json:"force"`
+			}
+			_ = decode(w, r, &b)
+			go a.syncClientReleaseTask(a.ctx, a.Config(), b.Force)
+			jsonOut(w, 200, map[string]any{"started": true, "force": b.Force})
 			return
 		}
 	case "tasks/cache-images":

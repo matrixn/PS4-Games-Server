@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.54
+
+- Add public multilingual **PS4 + GoldHEN Setup Guide** at **`/guide`** (`internal/server/ui/guide.js`) in 6 languages (**English, Română, Español, Français, Deutsch, Italiano**) with crisp inline SVG country flags and automatic IP-based language detection (`GET /api/v1/guide/lang` supporting `CF-IPCountry`, `ip-api.com` with 1h cache, and `Accept-Language` fallback).
+- Add **5 custom illustrated setup steps** (`internal/server/ui/guide/step1-server.jpg`–`step5-connect.jpg`) with click-to-zoom lightbox covering: Docker Compose server deploy (with copyable `compose.yaml`), admin account creation, copying `.pkg` to USB (`exFAT`/`FAT32`), GoldHEN Package Installer, and connecting the PS4 client via Server URL or **`Scan LAN`**.
+- Add **GitHub Client PKG Mirror & Sync Tasks** (`internal/server/client_release.go`): checks `matrixn/PS4-Games-Installer` latest release every 6 hours (and ~2 min after startup), mirrors the `.pkg` under `<data_dir>/client-release/`, exposes live status at `GET /api/v1/client/release` and direct download at `GET /downloads/playarr-client.pkg`, and adds **`Sync Latest Playarr Client PKG (GitHub)`** / **`Force Re-download Client PKG (GitHub)`** under **System → Tasks**.
+- Upgrade **`/login`** to a 2-column spotlight stage featuring an eye-catching **Setup Guide Companion Card** (live latest PKG version pill, tilted 3-step visual preview fan, 6 quick flag links, and glowing **`Open 5-Step Guide & Download PKG →`** button) visible before Login/Register.
+
 ## 0.2.53
 
 - Split account recovery and activation code confirmation into two separate pages and remove one-click email auto-activation from activation emails:

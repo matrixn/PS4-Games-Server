@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: GPL-2.0-only
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"ps4server/internal/config"
+	"ps4server/internal/storage"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	clientGitHubRepo   = "matrixn/PS4-Games-Installer"
+	clientGitHubLatest = "https://api.github.com/repos/" + clientGitHubRepo + "/releases/latest"
+	clientGitHubPage   = "https://github.com/" + clientGitHubRepo + "/releases/latest"
+	maxClientPKGBytes  = 128 << 20 // 128 MB cap
+	geoCacheTTL        = time.Hour
+)
+
+var (
+	reSafeGuideAsset = regexp.MustCompile(`^[a-z0-9_-]+\.(png|jpg|jpeg|webp)$`)
+	clientSyncMu     sync.Mutex
+	geoMu            sync.Mutex
+	geoCache         = map[string]geoCacheEntry{}
+)
+
+type geoCacheEntry struct {
+	Country string
+	Expires time.Time
+}
+
+type clientReleaseState struct {
+	Repo              string `json:"repo"`
+	Tag               string `json:"tag,omitempty"`
+	ReleaseName       string `json:"release_name,omitempty"`
+	PublishedAt       string `json:"published_at,omitempty"`
+	ReleaseURL        string `json:"release_url,omitempty"`
+	Notes             string `json:"notes,omitempty"`
+	AssetName         string `json:"asset_name,omitempty"`
+	AssetSize         int64  `json:"asset_size,omitempty"`
+	GitHubDownloadURL string `json:"github_download_url,omitempty"`
+	LocalFile         string `json:"local_file,omitempty"`
+	LocalSize         int64  `json:"local_size,omitempty"`
+	CheckedAt         string `json:"checked_at,omitempty"`
+	DownloadedAt      string `json:"downloaded_at,omitempty"`
+	LastError         string `json:"last_error,omitempty"`
+}
+
+func (a *App) clientReleaseDir(c config.Config) string {
+	return filepath.Join(c.DataDir, "client-release")
+}
+
+func (a *App) clientReleaseStatePath(c config.Config) string {
+	return filepath.Join(a.clientReleaseDir(c), "state.json")
+}
+
+func (a *App) loadClientReleaseState(c config.Config) clientReleaseState {
+	st := clientReleaseState{
+		Repo:       clientGitHubRepo,
+		ReleaseURL: clientGitHubPage,
+	}
+	if b, err := os.ReadFile(a.clientReleaseStatePath(c)); err == nil {
+		_ = json.Unmarshal(b, &st)
+	}
+	if st.Repo == "" {
+		st.Repo = clientGitHubRepo
+	}
+	if st.ReleaseURL == "" {
+		st.ReleaseURL = clientGitHubPage
+	}
+	return st
+}
+
+func (a *App) saveClientReleaseState(c config.Config, st clientReleaseState) error {
+	if err := os.MkdirAll(a.clientReleaseDir(c), 0o755); err != nil {
+		return err
+	}
+	return storage.JSON(a.clientReleaseStatePath(c), st)
+}
+
+func safePKGName(raw string) string {
+	base := filepath.Base(strings.TrimSpace(raw))
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `/\`) {
+		return ""
+	}
+	if !strings.HasSuffix(strings.ToLower(base), ".pkg") {
+		return ""
+	}
+	return base
+}
+
+func allowedGitHubURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "github.com" || h == "objects.githubusercontent.com" || h == "release-assets.githubusercontent.com"
+}
+
+func (a *App) localPKGPath(c config.Config, st clientReleaseState) (string, int64, bool) {
+	name := safePKGName(st.LocalFile)
+	if name == "" {
+		return "", 0, false
+	}
+	p := filepath.Join(a.clientReleaseDir(c), name)
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() || fi.Size() <= 0 {
+		return "", 0, false
+	}
+	return p, fi.Size(), true
+}
+
+type ghReleasePayload struct {
+	TagName     string `json:"tag_name"`
+	Name        string `json:"name"`
+	PublishedAt string `json:"published_at"`
+	HTMLURL     string `json:"html_url"`
+	Body        string `json:"body"`
+	Assets      []struct {
+		Name               string `json:"name"`
+		Size               int64  `json:"size"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+func fetchLatestGitHubRelease(ctx context.Context, endpoint string) (ghReleasePayload, error) {
+	var rel ghReleasePayload
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if err != nil {
+		return rel, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Playarr-Server/"+Version)
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return rel, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return rel, fmt.Errorf("GitHub API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
+		return rel, err
+	}
+	if strings.TrimSpace(rel.TagName) == "" {
+		return rel, errors.New("GitHub release missing tag_name")
+	}
+	return rel, nil
+}
+
+func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force bool) {
+	taskID := "sync-client-pkg"
+	if force {
+		taskID = "sync-client-pkg-force"
+	}
+	if !clientSyncMu.TryLock() {
+		return
+	}
+	defer clientSyncMu.Unlock()
+
+	a.taskStart(taskID, "running", 2, "Checking latest GitHub release for "+clientGitHubRepo+"...")
+	st := a.loadClientReleaseState(c)
+	st.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+
+	rel, err := fetchLatestGitHubRelease(ctx, clientGitHubLatest)
+	if err != nil {
+		st.LastError = err.Error()
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", err.Error())
+		a.Engine().Log("Client PKG sync failed: " + err.Error())
+		return
+	}
+
+	var assetName, assetURL string
+	var assetSize int64
+	for _, as := range rel.Assets {
+		safe := safePKGName(as.Name)
+		if safe != "" && allowedGitHubURL(as.BrowserDownloadURL) {
+			assetName = safe
+			assetURL = as.BrowserDownloadURL
+			assetSize = as.Size
+			break
+		}
+	}
+	if assetName == "" {
+		msg := fmt.Sprintf("Release %s has no .pkg asset attached", rel.TagName)
+		st.Tag = rel.TagName
+		st.ReleaseName = rel.Name
+		st.PublishedAt = rel.PublishedAt
+		st.ReleaseURL = rel.HTMLURL
+		st.LastError = msg
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", msg)
+		return
+	}
+
+	notes := strings.TrimSpace(rel.Body)
+	if len(notes) > 3500 {
+		notes = notes[:3500] + "\n..."
+	}
+	st.Tag = rel.TagName
+	st.ReleaseName = strings.TrimSpace(rel.Name)
+	st.PublishedAt = rel.PublishedAt
+	if rel.HTMLURL != "" {
+		st.ReleaseURL = rel.HTMLURL
+	}
+	st.Notes = notes
+	st.AssetName = assetName
+	st.AssetSize = assetSize
+	st.GitHubDownloadURL = assetURL
+
+	_, curSize, curReady := a.localPKGPath(c, st)
+	if !force && curReady && st.LocalFile == assetName && (assetSize <= 0 || curSize == assetSize) {
+		st.LastError = ""
+		_ = a.saveClientReleaseState(c, st)
+		summary := fmt.Sprintf("Up to date: %s (%s, %.1f MB)", rel.TagName, assetName, float64(curSize)/(1024*1024))
+		a.taskUpdate(taskID, 2, 2, summary, summary)
+		a.taskFinish(taskID, "complete", summary, "")
+		return
+	}
+
+	a.taskUpdate(taskID, 1, 2, fmt.Sprintf("Downloading %s (%s)...", assetName, rel.TagName), fmt.Sprintf("Downloading %s from GitHub...", assetName))
+	if err := os.MkdirAll(a.clientReleaseDir(c), 0o755); err != nil {
+		st.LastError = err.Error()
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", err.Error())
+		return
+	}
+
+	httpClient := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 5 {
+				return errors.New("too many redirects")
+			}
+			if !allowedGitHubURL(req.URL.String()) {
+				return fmt.Errorf("blocked redirect host: %s", req.URL.Hostname())
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", assetURL, nil)
+	if err != nil {
+		st.LastError = err.Error()
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", err.Error())
+		return
+	}
+	req.Header.Set("User-Agent", "Playarr-Server/"+Version)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		st.LastError = err.Error()
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		msg := fmt.Sprintf("GitHub download HTTP %d", resp.StatusCode)
+		st.LastError = msg
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", msg)
+		return
+	}
+
+	dir := a.clientReleaseDir(c)
+	tmp, err := os.CreateTemp(dir, ".client-pkg-*")
+	if err != nil {
+		st.LastError = err.Error()
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", err.Error())
+		return
+	}
+	tmpPath := tmp.Name()
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxClientPKGBytes+1))
+	closeErr := tmp.Close()
+	if err != nil || closeErr != nil || n <= 0 || n > maxClientPKGBytes {
+		_ = os.Remove(tmpPath)
+		msg := "download failed or exceeded 128 MB limit"
+		if err != nil {
+			msg = err.Error()
+		}
+		st.LastError = msg
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", msg)
+		return
+	}
+
+	destPath := filepath.Join(dir, assetName)
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		st.LastError = err.Error()
+		_ = a.saveClientReleaseState(c, st)
+		a.taskFinish(taskID, "failed", "", err.Error())
+		return
+	}
+	// Remove older mirrored PKG files so disk stays clean.
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			nm := ent.Name()
+			if nm != assetName && strings.HasSuffix(strings.ToLower(nm), ".pkg") {
+				_ = os.Remove(filepath.Join(dir, nm))
+			}
+		}
+	}
+
+	st.LocalFile = assetName
+	st.LocalSize = n
+	st.DownloadedAt = time.Now().UTC().Format(time.RFC3339)
+	st.LastError = ""
+	if err := a.saveClientReleaseState(c, st); err != nil {
+		a.taskFinish(taskID, "failed", "", err.Error())
+		return
+	}
+	summary := fmt.Sprintf("Mirrored %s (%s, %.1f MB)", rel.TagName, assetName, float64(n)/(1024*1024))
+	a.taskUpdate(taskID, 2, 2, summary, summary)
+	a.taskFinish(taskID, "complete", summary, "")
+	a.Engine().Log("Client PKG mirrored: " + summary)
+}
+
+func (a *App) clientReleaseAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		fail(w, 405, "GET required")
+		return
+	}
+	c := a.Config()
+	st := a.loadClientReleaseState(c)
+	_, size, ready := a.localPKGPath(c, st)
+	if st.CheckedAt == "" {
+		go a.syncClientReleaseTask(a.ctx, c, false)
+	} else if ts, err := time.Parse(time.RFC3339, st.CheckedAt); err == nil && time.Since(ts) > 6*time.Hour {
+		go a.syncClientReleaseTask(a.ctx, c, false)
+	}
+	localURL := ""
+	if ready {
+		localURL = "/downloads/playarr-client.pkg"
+	}
+	jsonOut(w, 200, map[string]any{
+		"repo":                st.Repo,
+		"tag":                 st.Tag,
+		"release_name":        st.ReleaseName,
+		"published_at":        st.PublishedAt,
+		"release_url":         st.ReleaseURL,
+		"notes":               st.Notes,
+		"asset_name":          st.AssetName,
+		"asset_size":          st.AssetSize,
+		"github_download_url": st.GitHubDownloadURL,
+		"local_ready":         ready,
+		"local_file":          st.LocalFile,
+		"local_size":          size,
+		"local_download_url":  localURL,
+		"checked_at":          st.CheckedAt,
+		"downloaded_at":       st.DownloadedAt,
+		"last_error":          st.LastError,
+		"server_url":          strings.TrimRight(c.PublicURL, "/"),
+		"server_version":      Version,
+	})
+}
+
+func (a *App) clientReleaseDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" && r.Method != "HEAD" {
+		fail(w, 405, "GET or HEAD required")
+		return
+	}
+	c := a.Config()
+	st := a.loadClientReleaseState(c)
+	p, _, ready := a.localPKGPath(c, st)
+	if !ready {
+		fail(w, 404, "Client PKG is not cached on this server yet. Ask an administrator to run 'Sync Latest Playarr Client PKG (GitHub)' under Tasks, or download from GitHub.")
+		return
+	}
+	name := filepath.Base(p)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "")))
+	serveFile(w, r, filepath.Dir(p), name)
+}
+
+func countryToGuideLang(cc string) string {
+	switch strings.ToUpper(strings.TrimSpace(cc)) {
+	case "RO", "MD":
+		return "ro"
+	case "ES", "MX", "AR", "CO", "CL", "PE", "UY", "EC", "VE", "GT", "CR", "PA", "DO", "BO", "PY", "SV", "HN", "NI", "CU", "PR":
+		return "es"
+	case "FR", "BE", "LU", "MC", "SN", "CI", "CM", "MA", "TN", "DZ", "HT":
+		return "fr"
+	case "DE", "AT", "LI":
+		return "de"
+	case "IT", "SM", "VA":
+		return "it"
+	default:
+		return "en"
+	}
+}
+
+func acceptHeaderGuideLang(hdr string) string {
+	for _, part := range strings.Split(hdr, ",") {
+		tag := strings.ToLower(strings.TrimSpace(strings.SplitN(part, ";", 2)[0]))
+		if len(tag) >= 2 {
+			switch tag[:2] {
+			case "ro", "es", "fr", "de", "it", "en":
+				return tag[:2]
+			}
+		}
+	}
+	return "en"
+}
+
+func publicClientIP(r *http.Request) string {
+	var candidates []string
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		for _, part := range strings.Split(xff, ",") {
+			candidates = append(candidates, strings.TrimSpace(part))
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		candidates = append(candidates, xri)
+	}
+	candidates = append(candidates, clientRemoteIP(r.RemoteAddr))
+	for _, raw := range candidates {
+		ip := net.ParseIP(raw)
+		if ip == nil {
+			continue
+		}
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			continue
+		}
+		return ip.String()
+	}
+	return ""
+}
+
+func lookupIPCountry(ctx context.Context, ip string) string {
+	if ip == "" {
+		return ""
+	}
+	now := time.Now()
+	geoMu.Lock()
+	if ent, ok := geoCache[ip]; ok && now.Before(ent.Expires) {
+		geoMu.Unlock()
+		return ent.Country
+	}
+	geoMu.Unlock()
+
+	lctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(lctx, "GET", "http://ip-api.com/json/"+url.PathEscape(ip)+"?fields=status,countryCode", nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := (&http.Client{Timeout: 1500 * time.Millisecond}).Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Status      string `json:"status"`
+		CountryCode string `json:"countryCode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out); err != nil || out.Status != "success" {
+		return ""
+	}
+	cc := strings.ToUpper(strings.TrimSpace(out.CountryCode))
+	geoMu.Lock()
+	if len(geoCache) > 2048 {
+		geoCache = map[string]geoCacheEntry{}
+	}
+	geoCache[ip] = geoCacheEntry{Country: cc, Expires: now.Add(geoCacheTTL)}
+	geoMu.Unlock()
+	return cc
+}
+
+func (a *App) guideLangAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		fail(w, 405, "GET required")
+		return
+	}
+	lang := "en"
+	country := ""
+	source := "default"
+	if cf := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry"))); len(cf) == 2 && cf != "XX" && cf != "T1" {
+		country = cf
+		lang = countryToGuideLang(cf)
+		source = "cf"
+	} else if ip := publicClientIP(r); ip != "" {
+		if cc := lookupIPCountry(r.Context(), ip); cc != "" {
+			country = cc
+			lang = countryToGuideLang(cc)
+			source = "ip"
+		}
+	}
+	if source == "default" {
+		if al := r.Header.Get("Accept-Language"); al != "" {
+			lang = acceptHeaderGuideLang(al)
+			source = "header"
+		}
+	}
+	jsonOut(w, 200, map[string]any{
+		"lang":      lang,
+		"country":   country,
+		"source":    source,
+		"supported": []string{"en", "ro", "es", "fr", "de", "it"},
+	})
+}
