@@ -46,11 +46,12 @@ type IGDB struct {
 	IntervalMS   int    `json:"interval_ms"`
 }
 type UsersConfig struct {
-	Enabled            bool   `json:"enabled"`
-	AllowRegistration  bool   `json:"allow_registration"`
-	GoogleClientID     string `json:"google_client_id,omitempty"`
-	GoogleClientSecret string `json:"google_client_secret,omitempty"`
-	GoogleRedirectURL  string `json:"google_redirect_url,omitempty"`
+	Enabled               bool   `json:"enabled"`
+	AllowRegistration     bool   `json:"allow_registration"`
+	SessionTimeoutMinutes int    `json:"session_timeout_minutes,omitempty"`
+	GoogleClientID        string `json:"google_client_id,omitempty"`
+	GoogleClientSecret    string `json:"google_client_secret,omitempty"`
+	GoogleRedirectURL     string `json:"google_redirect_url,omitempty"`
 }
 type Config struct {
 	Version        int         `json:"version"`
@@ -281,7 +282,7 @@ func (c Config) Validate() error {
 			}
 		}
 	}
-	if c.DataDir == "" || c.Scan.IntervalMinutes < 0 || c.IGDB.IntervalMS < 0 || c.IGDB.PositiveDays < 0 || c.IGDB.NegativeDays < 0 {
+	if c.DataDir == "" || c.Scan.IntervalMinutes < 0 || c.IGDB.IntervalMS < 0 || c.IGDB.PositiveDays < 0 || c.IGDB.NegativeDays < 0 || c.Users.SessionTimeoutMinutes < 0 || c.Users.SessionTimeoutMinutes > 43200 {
 		return errors.New("invalid data directory or negative interval")
 	}
 	const maxDuration = time.Duration(1<<63 - 1)

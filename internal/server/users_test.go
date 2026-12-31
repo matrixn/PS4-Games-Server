@@ -163,6 +163,16 @@ func TestDevicePairingConsolesAndSaveBackups(t *testing.T) {
 	if promW.Code != 200 || !bytes.Contains(promW.Body.Bytes(), []byte(`"role":"admin"`)) {
 		t.Fatalf("promote user failed: %d %s", promW.Code, promW.Body.String())
 	}
+
+	// 12. Regular user (Bob) cannot open /admin (redirected to /consoles), and /api/v1/auth/session exposes expires_at.
+	bobAdminPage := request(t, h, "GET", "/admin", nil, bobCookie, "")
+	if bobAdminPage.Code != 303 || bobAdminPage.Header().Get("Location") != "/consoles" {
+		t.Fatalf("expected 303 -> /consoles for regular user on /admin, got %d %q", bobAdminPage.Code, bobAdminPage.Header().Get("Location"))
+	}
+	sessRes := request(t, h, "GET", "/api/v1/auth/session", nil, bobCookie, "")
+	if sessRes.Code != 200 || !bytes.Contains(sessRes.Body.Bytes(), []byte(`"expires_at"`)) {
+		t.Fatalf("expected expires_at in auth/session, got %d %s", sessRes.Code, sessRes.Body.String())
+	}
 }
 
 func registerTestUser(t *testing.T, h http.Handler, email, name, password string) (*http.Cookie, string) {

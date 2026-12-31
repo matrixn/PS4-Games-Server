@@ -9,7 +9,7 @@ async function loadLang(){
  translateChrome();
 }
 function translateChrome(){
- const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs',users:'nav.users'};
+ const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',saves:'nav.saves',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs',users:'nav.users'};
  for(const [nav,key] of Object.entries(map)){
   const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
   if(!a)continue;
@@ -208,7 +208,14 @@ async function api(path,method='GET',body,quiet=false){
   if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
   let r;try{r=await fetch('/api/v1/'+path,options)}catch{throw Error('Cannot reach the server. Check your connection and that the server is running, then try again.')}
   let b;try{b=await r.json()}catch{throw Error(`The server returned an unexpected response (${r.status}). Check the server logs or reverse proxy, then try again.`)}
-  if(!r.ok){const defaults={401:'Please sign in again. Your session may have expired.',403:'This action could not be verified. Reload the page and try again.',409:'A scan is already running. Wait for it to finish or cancel it first.',429:'Too many sign-in attempts. Wait 15 minutes, then try again.'};throw Error((['login required','CSRF token required'].includes(b.error)?defaults[r.status]:b.error)||defaults[r.status]||`Request failed (${r.status}). Please try again.`)}
+  if(!r.ok){
+   if(r.status===401&&location.pathname!=='/login'&&location.pathname!=='/setup'){
+    location.href='/login?expired=1&next='+encodeURIComponent(location.pathname);
+    throw Error('Session expired. Redirecting to login...');
+   }
+   const defaults={401:'Please sign in again. Your session may have expired.',403:'This action could not be verified. Reload the page and try again.',409:'A scan is already running. Wait for it to finish or cancel it first.',429:'Too many sign-in attempts. Wait 15 minutes, then try again.'};
+   throw Error((['login required','CSRF token required'].includes(b.error)?defaults[r.status]:b.error)||defaults[r.status]||`Request failed (${r.status}). Please try again.`);
+  }
   return b;
  }finally{if(!quiet)requestFinished()}
 }
@@ -879,7 +886,7 @@ async function library(){
  heading.textContent=initialView==='feeds'?t('nav.feeds','Feeds'):initialView==='tags'?t('tags.title','Tags & Filters'):initialView==='videos'?t('nav.videos','Video Cache'):t('nav.games','Games');
  document.body.classList.remove('details-open');
  document.body.classList.add('library');let cats=await api('library');feedURLs=await api('feeds');const all=[];let signedIn=false;
- async function checkSession(){try{const response=await fetch('/api/v1/auth/session');if(!response.ok){signedIn=false;return}const session=await response.json();signedIn=!session.setup;if(signedIn)csrf=session.csrf}catch{signedIn=false}finally{document.querySelector('#logout').hidden=!signedIn}}
+ async function checkSession(){try{const response=await fetch('/api/v1/auth/session');if(!response.ok){signedIn=false;return}const session=await response.json();signedIn=!session.setup;if(signedIn){csrf=session.csrf;applyRoleChrome(session);if(session.user&&session.user.role&&session.user.role!=='admin'&&['tags','videos','feeds'].includes(initialView)){location.href='/library';return;}}}catch{signedIn=false}finally{document.querySelector('#logout').hidden=!signedIn}}
  await checkSession();
  function unpack(){all.length=0;for(const [category,cat]of Object.entries(cats))for(const [url,g]of Object.entries(cat.DATA||{}))all.push({...g,category,package_url:url})}unpack();
  const scan=scanProgress();scan.box.hidden=true;content.append(scan.box);
@@ -1064,9 +1071,11 @@ async function library(){
  await refresh();setInterval(refresh,2000);
 }
 async function login(){
+ document.body.classList.add('auth-screen');
  heading.textContent='Sign in';
  const qs=new URLSearchParams(location.search);
- const nextUrl=['/activate','/consoles','/library','/admin'].includes(qs.get('next'))?qs.get('next'):'/admin';
+ const nextUrl=['/activate','/consoles','/saves','/library','/admin'].includes(qs.get('next'))?qs.get('next'):'/admin';
+ if(qs.has('expired'))notify('Your session has expired. Please sign in again.',true);
  if(qs.has('restart'))notify('Settings saved. Restart the server to apply the new listeners. You can sign in here to finish the first scan.');
  if(qs.has('error'))notify('Sign-in failed: '+qs.get('error'),true);
  let providers={users_enabled:false,google_enabled:false,allow_registration:false};
@@ -1113,15 +1122,62 @@ async function login(){
  content.append(wrap);
 }
 
+let sessionExpiryTimer=null,sessionExpiresMs=0;
+function scheduleSessionExpiry(session){
+ if(sessionExpiryTimer){clearTimeout(sessionExpiryTimer);sessionExpiryTimer=null}
+ if(!session||!session.expires_at)return;
+ sessionExpiresMs=Date.parse(session.expires_at);
+ if(!Number.isFinite(sessionExpiresMs))return;
+ const delay=sessionExpiresMs-Date.now();
+ if(delay<=0){location.href='/login?expired=1';return}
+ sessionExpiryTimer=setTimeout(()=>{location.href='/login?expired=1'},Math.min(delay,2147483647));
+}
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&sessionExpiresMs&&Date.now()>=sessionExpiresMs&&location.pathname!=='/login'&&location.pathname!=='/setup'){
+  location.href='/login?expired=1';
+ }
+});
 function applyRoleChrome(session){
+ scheduleSessionExpiry(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
- for(const nav of ['folders','scanning','metadata','general','status','tasks','logs','users']){
-  const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
+ for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','logs','users','settings-gear']){
+  const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;
  }
+ const navSub=document.querySelector('.sidebar-nav .nav-sub');
+ if(navSub)navSub.hidden=!isAdmin;
  document.querySelectorAll('.sidebar-nav .nav-group-label').forEach((lbl,i)=>{
   if(i>=1)lbl.hidden=!isAdmin;
  });
+}
+async function savesPage(){
+ setActiveNav('saves');
+ heading.textContent=t('nav.saves','Save Backups');
+ const session=await api('auth/session');csrf=session.csrf;applyRoleChrome(session);
+ document.querySelector('#logout').hidden=false;
+ const list=await api('saves');
+ const panel=el('div',undefined,'panel');
+ if(!list.length){
+  panel.append(el('h2','No save backups yet'),el('p','Upload save backups from Installed Games (/consoles) or sync from your PS4 console.','muted'));
+  content.append(panel);return;
+ }
+ const tbl=el('table',undefined,'sonarr-table');
+ tbl.innerHTML='<thead><tr><th>Game</th><th>Title ID</th><th>File</th><th>Uploaded</th><th>Size</th><th>Hash</th><th>Actions</th></tr></thead>';
+ const tb=el('tbody');
+ for(const sv of list){
+  const tr=el('tr');
+  const da=el('td');const aw=el('div',undefined,'row-actions');
+  const dl=el('a','↓ Download','icon-btn');dl.href='/api/v1/saves/download?id='+encodeURIComponent(sv.id);
+  aw.append(dl,button('Delete',async()=>{
+   if(!confirm('Delete this save backup?'))return;
+   await api('saves?id='+encodeURIComponent(sv.id),'DELETE');
+   tr.remove();notify('Backup deleted.');
+  },'icon-btn'));
+  da.append(aw);
+  tr.append(el('td',sv.game_name||sv.title_id),el('td',sv.title_id),el('td',sv.file_name,'pkg-path'),el('td',new Date(sv.uploaded_at).toLocaleString()),el('td',formatSize(sv.size)),el('td',(sv.save_hash||'').slice(0,12),'pkg-path'),da);
+  tb.append(tr);
+ }
+ tbl.append(tb);panel.append(tbl);content.append(panel);
 }
 async function activatePage(){
  setActiveNav('activate');
@@ -1689,6 +1745,7 @@ async function admin(){
   const uCfg=c.users||{enabled:false,allow_registration:false};
   const uEn=field(usersPanel,'Enable Multi-User System (consoles, /activate, cloud saves)',Boolean(uCfg.enabled),'checkbox');
   const uReg=field(usersPanel,'Allow local email/password registration',Boolean(uCfg.allow_registration),'checkbox');
+  const uTimeout=field(usersPanel,'Login session timeout (minutes)',uCfg.session_timeout_minutes||720,'number','Default 720 (12 hours). Range: 5–43200. Expired sessions are redirected to /login.');
   const gCID=field(usersPanel,'Google OAuth Client ID',uCfg.google_client_id||'','text','From Google Cloud Console → Credentials → OAuth 2.0 Client ID.');
   const gCSec=field(usersPanel,'Google OAuth Client Secret','','password',session.google_secret_set?'Saved on server. Leave blank to keep existing secret.':'Paste Client Secret from Google Cloud Console.');
   const defaultCB=(c.public_url||'').replace(/\/$/,'')+'/api/v1/auth/google/callback';
@@ -1710,7 +1767,7 @@ async function admin(){
    ut.append(ub);uListWrap.append(ut);
   }).catch(()=>{});
   usersPanel.append(uListWrap);
-  getUsers=()=>({enabled:uEn.checked,allow_registration:uReg.checked,google_client_id:gCID.value.trim(),google_client_secret:gCSec.value.trim(),google_redirect_url:gRedir.value.trim()});
+  getUsers=()=>({enabled:uEn.checked,allow_registration:uReg.checked,session_timeout_minutes:Math.max(5,Math.min(43200,Number(uTimeout.value)||720)),google_client_id:gCID.value.trim(),google_client_secret:gCSec.value.trim(),google_redirect_url:gRedir.value.trim()});
   content.append(usersPanel);
   const whPanel=el('div',undefined,'panel');whPanel.append(el('h2','Webhooks'));
   api('webhooks').then(wh=>{
@@ -1750,4 +1807,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup')await setup();else if(location.pathname==='/login')await login();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'||location.pathname==='/saves'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

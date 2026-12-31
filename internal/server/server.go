@@ -564,10 +564,15 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		}
 		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
 			c := a.Config()
-			if p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
+			needAuth := p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" || (c.Users.Enabled && (p == "/" || p == "/library"))
+			if needAuth {
 				s, ok := a.auth(r)
 				if !ok || s.Setup {
 					http.Redirect(w, r, "/login?next="+url.QueryEscape(p), 303)
+					return
+				}
+				if p == "/admin" && s.Role != "admin" && s.UserID != "" {
+					http.Redirect(w, r, "/consoles", 303)
 					return
 				}
 			}
@@ -647,10 +652,15 @@ func (a *App) newSessionLocked(w http.ResponseWriter, r *http.Request, setup boo
 	if old, e := r.Cookie("ps4_session"); e == nil {
 		delete(a.sessions, old.Value)
 	}
+	timeoutMin := a.cfg.Users.SessionTimeoutMinutes
+	if timeoutMin < 5 {
+		timeoutMin = 720 // Default 12 hours
+	}
+	dur := time.Duration(timeoutMin) * time.Minute
 	id := config.Token()
-	s := session{CSRF: config.Token(), Expires: time.Now().Add(12 * time.Hour), Setup: setup, UserID: "admin", Role: "admin", Name: a.cfg.Admin.Username, Provider: "admin"}
+	s := session{CSRF: config.Token(), Expires: time.Now().Add(dur), Setup: setup, UserID: "admin", Role: "admin", Name: a.cfg.Admin.Username, Provider: "admin"}
 	a.sessions[id] = s
-	http.SetCookie(w, &http.Cookie{Name: "ps4_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || strings.HasPrefix(a.cfg.PublicURL, "https://"), MaxAge: 43200})
+	http.SetCookie(w, &http.Cookie{Name: "ps4_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || strings.HasPrefix(a.cfg.PublicURL, "https://"), MaxAge: int(dur.Seconds())})
 	return s
 }
 func csrf(r *http.Request, s session) bool {
@@ -766,7 +776,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		resp := map[string]any{
 			"csrf": s.CSRF, "setup": s.Setup,
-			"user": userInfo,
+			"expires_at": s.Expires.UTC().Format(time.RFC3339),
+			"user":       userInfo,
 		}
 		if s.Role == "admin" || s.UserID == "" {
 			resp["config"] = c.Redacted()

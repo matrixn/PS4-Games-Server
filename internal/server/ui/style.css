@@ -943,3 +943,15 @@ dialog.inspect-dialog { max-width: 960px; width: 95vw; }
 .save-badge.warn { background: rgba(251, 191, 36, 0.16); border: 1px solid rgba(251, 191, 36, 0.45); color: #fde68a; }
 .save-badge.info { background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.42); color: #7dd3fc; }
 .save-badge.none { background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.28); color: #cbd5e1; }
+
+/* Login / Setup: hide all navigation chrome */
+body.auth-screen .sidebar,
+body.auth-screen .top-search,
+body.auth-screen .top-actions,
+body.auth-screen footer { display: none !important; }
+body.auth-screen .app-shell { display: block; }
+body.auth-screen .main-wrap { margin: 0; min-height: calc(100vh - 58px); display: flex; flex-direction: column; justify-content: center; }
+body.auth-screen main { max-width: 520px; width: 100%; margin: 0 auto; padding: 36px 20px; }
+body.auth-screen .page-head { justify-content: center; text-align: center; }
+body.auth-screen .panel.narrow { max-width: none; }
+.nav-sub:empty, .nav-sub[hidden] { display: none !important; }

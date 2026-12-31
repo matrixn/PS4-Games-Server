@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.44
+
+- Hide the sidebar, global search, top action icons, and footer on `/login` and `/setup` (`body.auth-screen`) for a clean centered auth screen.
+- Add configurable **`session_timeout_minutes`** (default `720` = 12h, range `5–43200`) in **Settings → General → Users, Google Sign-In & Console Pairing**, enforced in both server session expiry and cookie `MaxAge`.
+- Auto-redirect to `/login?expired=1` on session expiry (both client-side `expires_at` timer + visibility check and any HTTP `401` API response).
+- Restrict regular users (`role: "user"`) strictly to **Games** (`/library`), **Installed Games** (`/consoles`), **Save Backups** (`/saves`), and **Activate Console** (`/activate`); hide `Tags & Filters`, `Video Cache`, `Feeds`, `SETTINGS`, `SYSTEM`, `Users`, and top Settings gear icon.
+- Add server-side redirect/guards so `/admin` redirects regular users to `/consoles`, and `/`, `/library` require login when `users.enabled=true`.
+- Add dedicated **`/saves`** page (`Save Backups`) showing backed-up saves with date, size, hash, Download, and Delete.
+
 ## 0.2.43
 
 - Add dedicated **Users** admin section in the sidebar (`/admin?tab=users`) with stats cards, account creation (`user` / `admin`), role switching, local password reset, console counts, and deletion.
