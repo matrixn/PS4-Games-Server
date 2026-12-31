@@ -24,6 +24,11 @@
       title: 'Install Playarr in 5 Simple Steps',
       subtitle: 'Quick visual guide: deploy your server, create your admin account, install the PKG on a jailbroken PS4 with GoldHEN, and connect automatically.',
       backLogin: '← Back to Sign In',
+      registerBtn: 'Register',
+      ctaBottomTitle: 'Ready to play?',
+      ctaBottomSub: 'Open the Playarr web app to sign in, create an account, manage games, and link your PS4 console.',
+      signInNow: 'Sign In →',
+      registerNow: 'Create Account →',
       autoTag: 'Detected from IP',
       relTitle: 'Latest PS4 Client PKG',
       relLoading: 'Checking latest GitHub release…',
@@ -108,6 +113,11 @@
       title: 'Instalează Playarr în 5 pași simpli',
       subtitle: 'Ghid vizual rapid: pornești serverul, creezi contul de admin, instalezi PKG-ul pe PS4 JB cu GoldHEN și te conectezi automat.',
       backLogin: '← Înapoi la Autentificare',
+      registerBtn: 'Înregistrare',
+      ctaBottomTitle: 'Gata de start?',
+      ctaBottomSub: 'Deschide aplicația web Playarr pentru autentificare, creare cont, gestionare jocuri și asocierea consolei PS4.',
+      signInNow: 'Autentificare →',
+      registerNow: 'Creează cont →',
       autoTag: 'Detectat după IP',
       relTitle: 'Ultimul release PKG (Client PS4)',
       relLoading: 'Verific ultimul release de pe GitHub…',
@@ -192,6 +202,11 @@
       title: 'Instala Playarr en 5 pasos sencillos',
       subtitle: 'Guía visual rápida: despliega el servidor, crea el administrador, instala el PKG en PS4 con GoldHEN y conéctate automáticamente.',
       backLogin: '← Volver a Iniciar sesión',
+      registerBtn: 'Registrarse',
+      ctaBottomTitle: '¿Listo para empezar?',
+      ctaBottomSub: 'Abre la app web de Playarr para iniciar sesión, crear una cuenta y vincular tu consola PS4.',
+      signInNow: 'Iniciar sesión →',
+      registerNow: 'Crear cuenta →',
       autoTag: 'Detectado por IP',
       relTitle: 'Último PKG del cliente PS4',
       relLoading: 'Comprobando la última versión en GitHub…',
@@ -224,6 +239,11 @@
       title: 'Installer Playarr en 5 étapes simples',
       subtitle: 'Guide visuel rapide : déployez le serveur, créez le compte admin, installez le PKG via GoldHEN et connectez votre PS4.',
       backLogin: '← Retour à la connexion',
+      registerBtn: 'S’inscrire',
+      ctaBottomTitle: 'Prêt à jouer ?',
+      ctaBottomSub: 'Ouvrez l’application web Playarr pour vous connecter, créer un compte et associer votre PS4.',
+      signInNow: 'Connexion →',
+      registerNow: 'Créer un compte →',
       autoTag: 'Détecté via IP',
       relTitle: 'Dernier PKG client PS4',
       relLoading: 'Vérification de la dernière version GitHub…',
@@ -256,6 +276,11 @@
       title: 'Playarr in 5 einfachen Schritten installieren',
       subtitle: 'Kurze visuelle Anleitung: Server starten, Admin-Konto anlegen, PKG über GoldHEN installieren und automatisch verbinden.',
       backLogin: '← Zurück zur Anmeldung',
+      registerBtn: 'Registrieren',
+      ctaBottomTitle: 'Bereit zum Start?',
+      ctaBottomSub: 'Öffne die Playarr-Web-App, um dich anzumelden, ein Konto zu erstellen und deine PS4 zu verknüpfen.',
+      signInNow: 'Anmelden →',
+      registerNow: 'Konto erstellen →',
       autoTag: 'Per IP erkannt',
       relTitle: 'Aktuelles PS4-Client-PKG',
       relLoading: 'Prüfe neuestes GitHub-Release…',
@@ -288,6 +313,11 @@
       title: 'Installa Playarr in 5 semplici passaggi',
       subtitle: 'Guida visiva rapida: avvia il server, crea l’account admin, installa il PKG con GoldHEN e connettiti in automatico.',
       backLogin: '← Torna al Login',
+      registerBtn: 'Registrati',
+      ctaBottomTitle: 'Pronto per iniziare?',
+      ctaBottomSub: 'Apri la web app Playarr per accedere, creare un account e collegare la tua console PS4.',
+      signInNow: 'Accedi →',
+      registerNow: 'Crea account →',
       autoTag: 'Rilevato da IP',
       relTitle: 'Ultimo PKG client PS4',
       relLoading: 'Controllo ultimo release su GitHub…',
@@ -441,10 +471,16 @@
       const tr = I18N[langInfo.lang] || I18N.en;
       root.replaceChildren();
 
-      // Top bar with Back link & Flag language switcher
+      const srvURL = (releaseData && releaseData.server_url) ? releaseData.server_url : location.origin;
+
+      // Top bar with Back / Register links & Flag language switcher
       const top = h('div', 'guide-topbar');
+      const navGroup = h('div', 'guide-nav-group');
       const back = h('a', 'guide-back-btn', tr.backLogin);
-      back.href = '/login';
+      back.href = srvURL + '/login';
+      const regTop = h('a', 'guide-back-btn guide-reg-btn', tr.registerBtn);
+      regTop.href = srvURL + '/login?tab=register';
+      navGroup.append(back, regTop);
 
       const langWrap = h('div', 'guide-lang-wrap');
       if (langInfo.detected) {
@@ -467,7 +503,7 @@
         switcher.append(b);
       }
       langWrap.append(switcher);
-      top.append(back, langWrap);
+      top.append(navGroup, langWrap);
 
       // Hero section
       const hero = h('section', 'guide-hero');
@@ -527,11 +563,12 @@
         relRight.append(gh);
       }
 
-      const srvURL = (releaseData && releaseData.server_url) ? releaseData.server_url : location.origin;
       const urlBox = h('div', 'guide-url-box');
       urlBox.append(h('span', 'guide-url-lbl', tr.yourServer));
       const urlRow = h('div', 'guide-url-row');
-      urlRow.append(h('code', '', srvURL));
+      const urlLink = h('a', 'guide-url-link', srvURL);
+      urlLink.href = srvURL + '/login';
+      urlRow.append(urlLink);
       const cpBtn = h('button', 'icon-btn', tr.copy);
       cpBtn.type = 'button';
       cpBtn.onclick = async () => {
@@ -587,7 +624,22 @@
         stepsGrid.append(stepCard);
       });
 
-      root.append(top, hero, relCard, stepsGrid);
+      // Bottom CTA card linking directly to Public URL (Login & Register)
+      const footCard = h('section', 'guide-bottom-cta');
+      const footText = h('div', 'guide-bottom-text');
+      footText.append(h('h2', '', tr.ctaBottomTitle), h('p', '', tr.ctaBottomSub));
+      const pubAnchor = h('a', 'guide-bottom-url', srvURL + '/login');
+      pubAnchor.href = srvURL + '/login';
+      footText.append(pubAnchor);
+      const footBtns = h('div', 'guide-bottom-btns');
+      const fLogin = h('a', 'guide-dl-btn primary', tr.signInNow);
+      fLogin.href = srvURL + '/login';
+      const fReg = h('a', 'guide-dl-btn secondary', tr.registerNow);
+      fReg.href = srvURL + '/login?tab=register';
+      footBtns.append(fLogin, fReg);
+      footCard.append(footText, footBtns);
+
+      root.append(top, hero, relCard, stepsGrid, footCard);
     }
 
     draw();

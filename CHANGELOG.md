@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.55
+
+- Add direct public URL links to **Sign In** (`/login`) and **Register** (`/login?tab=register`) on `/guide`: in the top bar, as a clickable Server URL inside the release card, and in a dedicated multilingual bottom CTA card (`Ready to play?`) after Step 5.
+
 ## 0.2.54
 
 - Add public multilingual **PS4 + GoldHEN Setup Guide** at **`/guide`** (`internal/server/ui/guide.js`) in 6 languages (**English, Română, Español, Français, Deutsch, Italiano**) with crisp inline SVG country flags and automatic IP-based language detection (`GET /api/v1/guide/lang` supporting `CF-IPCountry`, `ip-api.com` with 1h cache, and `Accept-Language` fallback).
