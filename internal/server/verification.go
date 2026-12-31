@@ -4,6 +4,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -77,7 +78,8 @@ func (a *App) sendActivationEmailAsync(name, email, code, token string, daysLeft
 			return
 		}
 		pub := strings.TrimRight(a.Config().PublicURL, "/")
-		subj, txt, htmlBody := renderActivationEmail(name, email, code, pub+"/verify?token="+token, pub+"/recovery", daysLeft)
+		confirmURL := pub + "/confirm-code?email=" + url.QueryEscape(email)
+		subj, txt, htmlBody := renderActivationEmail(name, email, code, confirmURL, confirmURL, daysLeft)
 		if err := a.sendEmailHTML(email, subj, txt, htmlBody); err != nil {
 			a.Engine().Log("Email FAILED (activation -> " + email + "): " + err.Error())
 		} else {
@@ -181,7 +183,7 @@ func (a *App) recoveryRequest(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{
 		"status":  "sent",
 		"exists":  true,
-		"message": fmt.Sprintf("Activation code sent to %s. Enter the code below or click the link in your email.", email),
+		"message": fmt.Sprintf("Activation code sent to %s. Check your email and open the link to confirm your code.", email),
 	})
 }
 

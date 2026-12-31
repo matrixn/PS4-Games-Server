@@ -440,7 +440,7 @@ func (a *App) sendEmailHTML(toList, subject, textBody, htmlBody string) error {
 func (a *App) buildTemplate(name string, live bool) (subject, textBody, htmlBody string) {
 	switch name {
 	case "activation":
-		return renderActivationEmail("Demo Player", "demo@example.com", "ABCD-1234", "http://192.168.0.10:3000/verify?token=demo", "http://192.168.0.10:3000/recovery", 7)
+		return renderActivationEmail("Demo Player", "demo@example.com", "ABCD-1234", "http://192.168.0.10:3000/confirm-code?email=demo%40example.com", "http://192.168.0.10:3000/confirm-code", 7)
 	case "new_user":
 		return renderNewUserEmail("Demo Player", "demo@example.com", "Google", 4)
 	case "console_paired":

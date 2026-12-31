@@ -1306,7 +1306,7 @@ async function recoveryPage(){
  attachAuthBackdrop();
  const card=el('div',undefined,'auth-card');
  const head=el('div',undefined,'auth-brand');
- head.append(el('h1','Activate Account','auth-title'),el('p','Request a new activation code or enter the code from your email','auth-subtitle'));
+ head.append(el('h1','Account Recovery','auth-title'),el('p','Enter your email address to receive a new activation code by email','auth-subtitle'));
  card.append(head);
 
  let activeCapId='';
@@ -1331,42 +1331,65 @@ async function recoveryPage(){
  const rEmail=field(reqForm,'Account email address','','email');rEmail.required=true;
  reqForm.append(capBox);
  const statusMsg=el('p','','auth-hint');
- const reqBtn=el('button','Send Activation Code','primary auth-submit');reqBtn.type='submit';
+ const reqBtn=el('button','Send New Code','primary auth-submit');reqBtn.type='submit';
  reqForm.append(reqBtn,statusMsg);
-
- const confForm=el('form',undefined,'auth-form');confForm.style.marginTop='18px';confForm.style.paddingTop='16px';confForm.style.borderTop='1px solid rgba(255,255,255,0.12)';
- const cCode=field(confForm,'Already have a code? Enter it (ABCD-1234)','','text');
- cCode.classList.add('code-input');cCode.maxLength=9;cCode.placeholder='ABCD-1234';
- cCode.oninput=()=>{const raw=cCode.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);cCode.value=raw.length>4?raw.slice(0,4)+'-'+raw.slice(4):raw};
- const cBtn=el('button','Activate Account','primary auth-submit');cBtn.type='submit';
- confForm.append(cBtn);
 
  reqForm.onsubmit=async e=>{
   e.preventDefault();reqBtn.disabled=true;statusMsg.className='auth-hint';statusMsg.textContent='';
   try{
-   const r=await fetch('/api/v1/auth/recovery/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:rEmail.value.trim(),captcha_id:activeCapId,captcha_answer:capAns.value.trim()})});
+   const email=rEmail.value.trim();
+   const r=await fetch('/api/v1/auth/recovery/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,captcha_id:activeCapId,captcha_answer:capAns.value.trim()})});
    const d=await r.json();
    if(!r.ok){statusMsg.className='auth-hint error';statusMsg.textContent=d.error||'Failed';await refreshCap();return;}
-   statusMsg.className='auth-hint success';statusMsg.textContent=d.message||'Code sent.';
+   statusMsg.className='auth-hint success';statusMsg.textContent=d.message||'Code sent. Check your email and open the link to confirm your code.';
    await refreshCap();
   }catch(err){statusMsg.className='auth-hint error';statusMsg.textContent=err.message;await refreshCap();}
   finally{reqBtn.disabled=false}
  };
+ const linksWrap=el('div',undefined,'auth-recovery-row');
+ const back=el('a','← Back to Sign In','auth-recovery-link');back.href='/login';
+ linksWrap.append(back);
+ card.append(reqForm,linksWrap);
+ content.append(card);
+}
+
+async function confirmCodePage(){
+ document.body.classList.add('auth-screen');
+ heading.textContent='';
+ attachAuthBackdrop();
+ const qs=new URLSearchParams(location.search);
+ const card=el('div',undefined,'auth-card');
+ const head=el('div',undefined,'auth-brand');
+ head.append(el('h1','Confirm Activation Code','auth-title'),el('p','Enter your email address and the 8-character code you received','auth-subtitle'));
+ card.append(head);
+
+ const confForm=el('form',undefined,'auth-form');
+ const cEmail=field(confForm,'Account email address',qs.get('email')||'','email');cEmail.required=true;
+ const cCode=field(confForm,'Activation code (ABCD-1234)','','text');cCode.required=true;
+ cCode.classList.add('code-input');cCode.maxLength=9;cCode.placeholder='ABCD-1234';
+ cCode.oninput=()=>{const raw=cCode.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);cCode.value=raw.length>4?raw.slice(0,4)+'-'+raw.slice(4):raw};
+ const statusMsg=el('p','','auth-hint');
+ const cBtn=el('button','Activate Account','primary auth-submit');cBtn.type='submit';
+ confForm.append(cBtn,statusMsg);
+
  confForm.onsubmit=async e=>{
-  e.preventDefault();cBtn.disabled=true;
+  e.preventDefault();cBtn.disabled=true;statusMsg.className='auth-hint';statusMsg.textContent='';
   try{
-   const r=await fetch('/api/v1/auth/recovery/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:rEmail.value.trim(),code:cCode.value.trim()})});
+   const r=await fetch('/api/v1/auth/recovery/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:cEmail.value.trim(),code:cCode.value.trim()})});
    const d=await r.json();
-   if(!r.ok){notify(d.error||'Activation failed',true);return;}
+   if(!r.ok){statusMsg.className='auth-hint error';statusMsg.textContent=d.error||'Activation failed';return;}
+   statusMsg.className='auth-hint success';statusMsg.textContent=d.message||'Account activated!';
    notify(d.message||'Account activated!');
    setTimeout(()=>{location.href='/login'},1400);
-  }catch(err){notify(err.message,true)}
+  }catch(err){statusMsg.className='auth-hint error';statusMsg.textContent=err.message}
   finally{cBtn.disabled=false}
  };
- const backWrap=el('div',undefined,'auth-recovery-row');
+ const linksWrap=el('div',undefined,'auth-recovery-row');
+ linksWrap.style.display='flex';linksWrap.style.flexDirection='column';linksWrap.style.gap='8px';linksWrap.style.alignItems='center';
+ const needCode=el('a','Need a new activation code?','auth-recovery-link');needCode.href='/recovery';
  const back=el('a','← Back to Sign In','auth-recovery-link');back.href='/login';
- backWrap.append(back);
- card.append(reqForm,confForm,backWrap);
+ linksWrap.append(needCode,back);
+ card.append(confForm,linksWrap);
  content.append(card);
 }
 
@@ -1398,7 +1421,7 @@ function renderVerificationBanner(session){
   await api('auth/resend-verification','POST',{});
   notify('Activation email resent! Check your inbox.');
  },'icon-btn'));
- const codeLink=el('a','Enter Code','icon-btn');codeLink.href='/recovery';
+ const codeLink=el('a','Enter Code','icon-btn');codeLink.href='/confirm-code'+(session.user.email?'?email='+encodeURIComponent(session.user.email):'');
  acts.append(codeLink);
  bar.append(acts);
  const mainWrap=document.querySelector('.main-wrap');
@@ -2164,4 +2187,4 @@ async function admin(){
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/confirm-code')await confirmCodePage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

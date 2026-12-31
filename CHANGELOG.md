@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.53
+
+- Split account recovery and activation code confirmation into two separate pages and remove one-click email auto-activation from activation emails:
+  - **`/recovery`** is now strictly for requesting a new activation code email (email + math CAPTCHA → **Send New Code**), with no code input or activation button.
+  - **Activation emails** display the `XXXX-XXXX` code and link directly to **`/confirm-code?email=...`** (**Confirm Code & Activate**), where the user enters the code to activate the account.
+  - **`/confirm-code`** is a dedicated public page for entering email + `XXXX-XXXX` code (`POST /api/v1/auth/recovery/confirm`).
+- Point the `#verify-banner` **Enter Code** button to `/confirm-code?email=...`.
+
 ## 0.2.52
 
 - Add **`admin.email`** (`PS4_ADMIN_EMAIL`) to administrator config and expose an **Administrator email** field under **Settings → General → Security** (alongside username and password). Display it for the primary setup admin in **Users** (`GET /api/v1/users`).

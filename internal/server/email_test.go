@@ -104,11 +104,11 @@ func TestEmailRecipientSeparationAndAdminEmail(t *testing.T) {
 		t.Fatal("expected validation error for comma-separated admin.email")
 	}
 	// Verify activation template is user-facing only (no admin stats)
-	aSubj, aTxt, aHTML := renderActivationEmail("Alex", "alex@example.com", "WXYZ-1234", "https://playarr.example/verify?token=tok", "https://playarr.example/recovery", 7)
+	aSubj, aTxt, aHTML := renderActivationEmail("Alex", "alex@example.com", "WXYZ-1234", "https://playarr.example/confirm-code?email=alex%40example.com", "https://playarr.example/confirm-code", 7)
 	if aSubj != "Welcome to Playarr — Activate your account" {
 		t.Fatalf("unexpected activation subject: %q", aSubj)
 	}
-	for _, want := range []string{"WXYZ-1234", "https://playarr.example/verify?token=tok", "https://playarr.example/recovery"} {
+	for _, want := range []string{"WXYZ-1234", "https://playarr.example/confirm-code"} {
 		if !strings.Contains(aHTML, want) || !strings.Contains(aTxt, want) {
 			t.Fatalf("activation email missing %q", want)
 		}
