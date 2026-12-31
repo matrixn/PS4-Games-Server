@@ -48,7 +48,55 @@ type EmailConfig struct {
 var (
 	errAlertMu   sync.Mutex
 	errAlertLast = map[string]time.Time{}
+	gmailSendMu  sync.Mutex
 )
+
+func parseEmailList(raw string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		addr := strings.TrimSpace(part)
+		if !strings.Contains(addr, "@") {
+			continue
+		}
+		key := strings.ToLower(addr)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, addr)
+	}
+	return out
+}
+
+func effectiveAdminRecipientsFrom(c config.Config, ec EmailConfig) string {
+	combined := strings.TrimSpace(c.Admin.Email)
+	if extra := strings.TrimSpace(ec.AdminRecipients); extra != "" {
+		if combined != "" {
+			combined += "," + extra
+		} else {
+			combined = extra
+		}
+	}
+	return strings.Join(parseEmailList(combined), ", ")
+}
+
+func (a *App) effectiveAdminRecipients(ec EmailConfig) string {
+	return effectiveAdminRecipientsFrom(a.Config(), ec)
+}
+
+func emailInList(addr, list string) bool {
+	target := strings.ToLower(strings.TrimSpace(addr))
+	if target == "" {
+		return false
+	}
+	for _, item := range parseEmailList(list) {
+		if strings.EqualFold(item, target) {
+			return true
+		}
+	}
+	return false
+}
 
 func (a *App) emailConfigPath() string {
 	return filepath.Join(a.Config().DataDir, "email.json")
@@ -266,7 +314,7 @@ func (a *App) emailGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	ec.Enabled = true
 	if info.Email != "" {
 		ec.SenderEmail = strings.TrimSpace(info.Email)
-		if ec.AdminRecipients == "" {
+		if ec.AdminRecipients == "" && strings.TrimSpace(c.Admin.Email) == "" {
 			ec.AdminRecipients = ec.SenderEmail
 		}
 	}
@@ -329,13 +377,7 @@ func (a *App) sendEmailHTML(toList, subject, textBody, htmlBody string) error {
 	if !ec.Enabled {
 		return errors.New("email notifications are disabled")
 	}
-	var recipients []string
-	for _, raw := range strings.Split(toList, ",") {
-		addr := strings.TrimSpace(raw)
-		if strings.Contains(addr, "@") {
-			recipients = append(recipients, addr)
-		}
-	}
+	recipients := parseEmailList(toList)
 	if len(recipients) == 0 {
 		return errors.New("no valid email recipients configured")
 	}
@@ -361,6 +403,8 @@ func (a *App) sendEmailHTML(toList, subject, textBody, htmlBody string) error {
 	form.Set("refresh_token", ec.GmailRefreshToken)
 	form.Set("grant_type", "refresh_token")
 
+	gmailSendMu.Lock()
+	defer gmailSendMu.Unlock()
 	client := &http.Client{Timeout: 15 * time.Second}
 	tr, err := client.PostForm("https://oauth2.googleapis.com/token", form)
 	if err != nil {
@@ -445,7 +489,7 @@ func (a *App) emailTest(w http.ResponseWriter, r *http.Request) {
 	ec := a.loadEmailConfig()
 	to := strings.TrimSpace(b.To)
 	if to == "" {
-		to = ec.AdminRecipients
+		to = a.effectiveAdminRecipients(ec)
 	}
 	if to == "" {
 		to = ec.SenderEmail
@@ -577,7 +621,8 @@ func (a *App) collectEmailStats(days int) emailStats {
 func (a *App) emailSchedulerTick(now time.Time) {
 	utc := now.UTC()
 	ec := a.loadEmailConfig()
-	if !ec.Enabled || ec.AdminRecipients == "" || utc.Hour() < ec.DigestHourUTC {
+	adminTo := a.effectiveAdminRecipients(ec)
+	if !ec.Enabled || adminTo == "" || utc.Hour() < ec.DigestHourUTC {
 		return
 	}
 	dayKey := utc.Format("2006-01-02")
@@ -586,7 +631,7 @@ func (a *App) emailSchedulerTick(now time.Time) {
 		_ = a.saveEmailConfig(ec)
 		go func() {
 			subj, txt, htmlBody := renderDigestEmail(false, a.collectEmailStats(1))
-			if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+			if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
 				a.Engine().Log("Daily digest email failed: " + err.Error())
 			}
 		}()
@@ -596,7 +641,7 @@ func (a *App) emailSchedulerTick(now time.Time) {
 		_ = a.saveEmailConfig(ec)
 		go func() {
 			subj, txt, htmlBody := renderDigestEmail(true, a.collectEmailStats(7))
-			if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+			if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
 				a.Engine().Log("Weekly digest email failed: " + err.Error())
 			}
 		}()
@@ -606,7 +651,8 @@ func (a *App) emailSchedulerTick(now time.Time) {
 func (a *App) notifyErrorAlert(source, title, detail, stack string) {
 	go func() {
 		ec := a.loadEmailConfig()
-		if !ec.Enabled || !ec.NotifyErrors || ec.AdminRecipients == "" {
+		adminTo := a.effectiveAdminRecipients(ec)
+		if !ec.Enabled || !ec.NotifyErrors || adminTo == "" {
 			return
 		}
 		key := source + "|" + title
@@ -618,7 +664,7 @@ func (a *App) notifyErrorAlert(source, title, detail, stack string) {
 		errAlertLast[key] = time.Now()
 		errAlertMu.Unlock()
 		subj, txt, htmlBody := renderErrorAlertEmail(source, title, detail, stack)
-		if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+		if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
 			a.Engine().Log("Error alert email failed: " + err.Error())
 		}
 	}()
@@ -635,20 +681,16 @@ func (a *App) notifyNewUserEmail(name, email, provider string, totalUsers int) {
 			a.Engine().Log("Email skipped (new_user): notify_new_user is off")
 			return
 		}
-		subj, txt, htmlBody := renderNewUserEmail(name, email, provider, totalUsers)
-		if ec.AdminRecipients == "" {
-			a.Engine().Log("Email skipped (new_user -> admin): admin_recipients is empty")
-		} else if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
-			a.Engine().Log("Email FAILED (new_user -> admin " + ec.AdminRecipients + "): " + err.Error())
-		} else {
-			a.Engine().Log("Email sent (new_user -> admin " + ec.AdminRecipients + "): " + email)
+		adminTo := a.effectiveAdminRecipients(ec)
+		if adminTo == "" {
+			a.Engine().Log("Email skipped (new_user -> admin): no administrator email configured (Settings -> General -> Security)")
+			return
 		}
-		if strings.Contains(email, "@") && !strings.EqualFold(email, ec.AdminRecipients) {
-			if err := a.sendEmailHTML(email, "Welcome to Playarr — "+name, txt, htmlBody); err != nil {
-				a.Engine().Log("Email FAILED (welcome -> " + email + "): " + err.Error())
-			} else {
-				a.Engine().Log("Email sent (welcome -> " + email + ")")
-			}
+		subj, txt, htmlBody := renderNewUserEmail(name, email, provider, totalUsers)
+		if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (new_user -> admin " + adminTo + "): " + err.Error())
+		} else {
+			a.Engine().Log("Email sent (new_user -> admin " + adminTo + "): " + email)
 		}
 	}()
 }
@@ -664,19 +706,23 @@ func (a *App) notifyConsolePairedEmail(deviceName, deviceID, userName, userEmail
 			a.Engine().Log("Email skipped (console_paired): notify_console_paired is off")
 			return
 		}
-		subj, txt, htmlBody := renderConsolePairedEmail(deviceName, deviceID, userName, userEmail, userCount, totalCount)
-		if ec.AdminRecipients == "" {
-			a.Engine().Log("Email skipped (console_paired -> admin): admin_recipients is empty")
-		} else if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
-			a.Engine().Log("Email FAILED (console_paired -> admin " + ec.AdminRecipients + "): " + err.Error())
+		adminTo := a.effectiveAdminRecipients(ec)
+		if adminTo == "" {
+			a.Engine().Log("Email skipped (console_paired -> admin): no administrator email configured (Settings -> General -> Security)")
 		} else {
-			a.Engine().Log("Email sent (console_paired -> admin " + ec.AdminRecipients + "): " + deviceID)
-		}
-		if strings.Contains(userEmail, "@") && !strings.EqualFold(userEmail, ec.AdminRecipients) {
-			if err := a.sendEmailHTML(userEmail, subj, txt, htmlBody); err != nil {
-				a.Engine().Log("Email FAILED (console_paired -> " + userEmail + "): " + err.Error())
+			subj, txt, htmlBody := renderConsolePairedEmail(deviceName, deviceID, userName, userEmail, userCount, totalCount)
+			if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
+				a.Engine().Log("Email FAILED (console_paired -> admin " + adminTo + "): " + err.Error())
 			} else {
-				a.Engine().Log("Email sent (console_paired -> " + userEmail + "): " + deviceID)
+				a.Engine().Log("Email sent (console_paired -> admin " + adminTo + "): " + deviceID)
+			}
+		}
+		if strings.Contains(userEmail, "@") && !emailInList(userEmail, adminTo) {
+			uSubj, uTxt, uHTML := renderConsolePairedUserEmail(deviceName, deviceID, userName, userCount)
+			if err := a.sendEmailHTML(userEmail, uSubj, uTxt, uHTML); err != nil {
+				a.Engine().Log("Email FAILED (console_paired -> user " + userEmail + "): " + err.Error())
+			} else {
+				a.Engine().Log("Email sent (console_paired -> user " + userEmail + "): " + deviceID)
 			}
 		}
 	}()

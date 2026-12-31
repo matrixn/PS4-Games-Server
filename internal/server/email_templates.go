@@ -163,7 +163,7 @@ func verticalChartHTML(series []dayBucket) string {
 }
 
 func renderActivationEmail(name, email, code, verifyURL, recoveryURL string, daysLeft int) (subject, textBody, htmlBody string) {
-	subject = "Playarr: Activate your account"
+	subject = "Welcome to Playarr — Activate your account"
 	graceTxt := "Confirm within 7 days so your account stays active."
 	if daysLeft > 0 && daysLeft < 7 {
 		graceTxt = fmt.Sprintf("You have %d day(s) left in your grace period to confirm this account.", daysLeft)
@@ -224,6 +224,23 @@ func renderConsolePairedEmail(deviceName, deviceID, userName, userEmail string, 
   </td></tr>
 </table>`, html.EscapeString(deviceName), html.EscapeString(deviceID), html.EscapeString(userName), html.EscapeString(userEmail), userConsoleCount)
 	htmlBody = emailShell("Console Activated", "A PS4 console was linked via /activate", inner)
+	return subject, textBody, htmlBody
+}
+
+func renderConsolePairedUserEmail(deviceName, deviceID, userName string, userConsoleCount int) (subject, textBody, htmlBody string) {
+	subject = fmt.Sprintf("Playarr: Console Linked — %s", deviceName)
+	textBody = fmt.Sprintf("Hello %s,\n\nYour PS4 console %s (%s) is now linked to your Playarr account.\nLinked consoles on your account: %d",
+		userName, deviceName, deviceID, userConsoleCount)
+	inner := kpiRowHTML([][3]string{
+		{fmt.Sprintf("%d", userConsoleCount), "Your Consoles", "#7ae5e0"},
+	}) + fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="background:#0c1424;border:1px solid #1e2e4a;border-radius:10px;">
+  <tr><td style="padding:14px 16px;font-size:13px;line-height:1.8;color:#cbd5e1;">
+    <div>Hello <strong style="color:#f8fafc;">%s</strong>,</div>
+    <div>Your console <strong style="color:#f8fafc;">%s</strong> (<code>%s</code>) has been linked to your account.</div>
+    <div>You now have <strong>%d</strong> console(s) linked to your Playarr profile.</div>
+  </td></tr>
+</table>`, html.EscapeString(userName), html.EscapeString(deviceName), html.EscapeString(deviceID), userConsoleCount)
+	htmlBody = emailShell("Console Linked", "Your PS4 console is ready in Playarr", inner)
 	return subject, textBody, htmlBody
 }
 

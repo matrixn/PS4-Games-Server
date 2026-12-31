@@ -1306,6 +1306,7 @@ func (a *App) settings(w http.ResponseWriter, r *http.Request, setup bool) {
 		return
 	}
 	old := a.cfg
+	c.Admin.Email = strings.TrimSpace(c.Admin.Email)
 	if c.Admin.Password != "" {
 		h, e := config.Hash(c.Admin.Password)
 		if e != nil {

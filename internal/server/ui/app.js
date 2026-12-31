@@ -1715,14 +1715,16 @@ function uiSettingsFields(parent){
 }
 function securityFields(parent,c){
  const u=field(parent,'Username',c.admin.username||'admin');u.autocomplete='username';
+ const em=field(parent,'Administrator email',c.admin.email||'','email','Receives all admin notifications (new users, paired consoles, save backups, errors, digests).');em.autocomplete='email';
  const grid=el('div',undefined,'form-grid');
  const p=field(grid,'New Password','','password','Leave blank to keep your current password.');p.autocomplete='new-password';
  const p2=field(grid,'Password Confirmation','','password','Re-enter new password to confirm.');p2.autocomplete='new-password';
  parent.append(grid);
  return()=>{
   if(!u.value.trim())invalid(u,'Enter an administrator username.');
+  if(em.value.trim()&&(!em.value.trim().includes('@')||/[\s,;]/.test(em.value.trim())))invalid(em,'Enter a valid single administrator email address.');
   if(p.value&&p.value!==p2.value)invalid(p2,'Passwords do not match.');
-  return {username:u.value.trim(),password:p.value};
+  return {username:u.value.trim(),email:em.value.trim(),password:p.value};
  };
 }
 async function admin(){
@@ -2091,7 +2093,7 @@ async function admin(){
    modeSel.onchange=syncMode;syncMode();
 
    const emName=field(emPanel,'Sender display name (e.g. Playarr Server)',em.sender_name||'Playarr Server','text','Appears as: Display Name <your-gmail@gmail.com>');
-   const emTo=field(emPanel,'Admin recipient email(s) (comma-separated)',em.admin_recipients||'','text','Receives alerts for paired consoles, save backups, new users, errors & digests.');
+   const emTo=field(emPanel,'Extra admin recipient email(s) (optional, comma-separated)',em.admin_recipients||'','text','Combined with Administrator email from Security settings above. Leave blank to send only to the Administrator email.');
    const digestHr=field(emPanel,'Digest send hour (UTC, 0–23)',em.digest_hour_utc??20,'number','Daily digest runs once/day; Weekly digest runs every Saturday at this hour.');
    const evRow=el('div',undefined,'row');
    const evPair=field(evRow,'Console paired',Boolean(em.notify_console_paired),'checkbox');

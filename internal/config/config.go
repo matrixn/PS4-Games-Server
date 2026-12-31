@@ -30,6 +30,7 @@ type Mapping struct {
 }
 type Admin struct {
 	Username string `json:"username"`
+	Email    string `json:"email,omitempty"`
 	Password string `json:"password,omitempty"`
 	Hash     string `json:"password_hash,omitempty"`
 }
@@ -77,7 +78,7 @@ var SafeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$`)
 
 // Nonempty network settings override JSON. Other settings seed missing keys only.
 var Env = map[string]string{
-	"PS4_LISTEN": "listen", "PS4_DOWNLOAD_LISTEN": "download_listen", "PS4_PUBLIC_URL": "public_url", "PS4_DOWNLOAD_URL": "download_url", "PS4_DATA_DIR": "data_dir", "PS4_BACKGROUND": "background", "PS4_MAPPINGS": "mappings", "PS4_SCAN_STARTUP": "scan.startup", "PS4_SCAN_INTERVAL_MINUTES": "scan.interval_minutes", "PS4_ADMIN_USERNAME": "admin.username", "PS4_ADMIN_PASSWORD": "admin.password", "PS4_IGDB_ENABLED": "igdb.enabled", "PS4_IGDB_CLIENT_ID": "igdb.client_id", "PS4_IGDB_CLIENT_SECRET": "igdb.client_secret", "PS4_IGDB_POSITIVE_DAYS": "igdb.positive_days", "PS4_IGDB_NEGATIVE_DAYS": "igdb.negative_days", "PS4_IGDB_INTERVAL_MS": "igdb.interval_ms", "PS4_USERS_ENABLED": "users.enabled", "PS4_USERS_ALLOW_REGISTRATION": "users.allow_registration", "PS4_USERS_SESSION_TIMEOUT_MINUTES": "users.session_timeout_minutes", "PS4_GOOGLE_CLIENT_ID": "users.google_client_id", "PS4_GOOGLE_CLIENT_SECRET": "users.google_client_secret", "PS4_GOOGLE_REDIRECT_URL": "users.google_redirect_url",
+	"PS4_LISTEN": "listen", "PS4_DOWNLOAD_LISTEN": "download_listen", "PS4_PUBLIC_URL": "public_url", "PS4_DOWNLOAD_URL": "download_url", "PS4_DATA_DIR": "data_dir", "PS4_BACKGROUND": "background", "PS4_MAPPINGS": "mappings", "PS4_SCAN_STARTUP": "scan.startup", "PS4_SCAN_INTERVAL_MINUTES": "scan.interval_minutes", "PS4_ADMIN_USERNAME": "admin.username", "PS4_ADMIN_EMAIL": "admin.email", "PS4_ADMIN_PASSWORD": "admin.password", "PS4_IGDB_ENABLED": "igdb.enabled", "PS4_IGDB_CLIENT_ID": "igdb.client_id", "PS4_IGDB_CLIENT_SECRET": "igdb.client_secret", "PS4_IGDB_POSITIVE_DAYS": "igdb.positive_days", "PS4_IGDB_NEGATIVE_DAYS": "igdb.negative_days", "PS4_IGDB_INTERVAL_MS": "igdb.interval_ms", "PS4_USERS_ENABLED": "users.enabled", "PS4_USERS_ALLOW_REGISTRATION": "users.allow_registration", "PS4_USERS_SESSION_TIMEOUT_MINUTES": "users.session_timeout_minutes", "PS4_GOOGLE_CLIENT_ID": "users.google_client_id", "PS4_GOOGLE_CLIENT_SECRET": "users.google_client_secret", "PS4_GOOGLE_REDIRECT_URL": "users.google_redirect_url",
 }
 
 func Load(path string, seed bool) (Config, error) {
@@ -295,6 +296,11 @@ func (c Config) Validate() error {
 			return errors.New("mappings require unique safe IDs, safe categories and absolute paths")
 		}
 		seen[m.ID] = true
+	}
+	if em := strings.TrimSpace(c.Admin.Email); em != "" {
+		if !strings.Contains(em, "@") || strings.ContainsAny(em, " \t\r\n,;") || len(em) > 180 {
+			return errors.New("administrator email must be a valid single email address")
+		}
 	}
 	if c.Configured && (c.Admin.Username == "" || !ValidHash(c.Admin.Hash) || c.PublicURL == "") {
 		return errors.New("configured server requires credentials and public URL")

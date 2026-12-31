@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -417,8 +418,12 @@ func (a *App) usersAdmin(w http.ResponseWriter, r *http.Request) {
 		out := make([]map[string]any, 0, len(st.Users)+1)
 		// Primary setup administrator created via the initial container setup URL.
 		if c.Configured && c.Admin.Username != "" {
+			adminEmail := strings.TrimSpace(c.Admin.Email)
+			if adminEmail == "" {
+				adminEmail = c.Admin.Username
+			}
 			out = append(out, map[string]any{
-				"id": "admin", "email": c.Admin.Username, "name": c.Admin.Username,
+				"id": "admin", "email": adminEmail, "name": c.Admin.Username,
 				"role": "admin", "provider": "admin-setup", "primary": true,
 				"created_at": "", "consoles": counts["admin"],
 			})
@@ -1122,15 +1127,24 @@ func (a *App) savesUpload(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 201, rec)
 	go func() {
 		ec := a.loadEmailConfig()
-		if !ec.Enabled || !ec.NotifySaveBackup || ec.AdminRecipients == "" {
+		if !ec.Enabled || !ec.NotifySaveBackup {
+			return
+		}
+		adminTo := a.effectiveAdminRecipients(ec)
+		if adminTo == "" {
+			a.Engine().Log("Email skipped (save_backup -> admin): no administrator email configured")
 			return
 		}
 		subj := fmt.Sprintf("Playarr: Save Backup Uploaded — %s", rec.TitleID)
 		txt := fmt.Sprintf("Save backup uploaded for %s (%s)\nFile: %s\nSize: %d bytes\nDevice: %s", rec.GameName, rec.TitleID, rec.FileName, rec.Size, rec.DeviceID)
 		htmlBody := emailShell("Save Backup Uploaded", rec.GameName+" ("+rec.TitleID+")",
 			fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="background:#0c1424;border:1px solid #1e2e4a;border-radius:10px;"><tr><td style="padding:14px 16px;font-size:13px;line-height:1.8;color:#cbd5e1;"><div><strong style="color:#f8fafc;">Game:</strong> %s (%s)</div><div><strong style="color:#f8fafc;">File:</strong> <code>%s</code></div><div><strong style="color:#f8fafc;">Size:</strong> %d bytes</div><div><strong style="color:#f8fafc;">Console:</strong> %s</div></td></tr></table>`,
-				rec.GameName, rec.TitleID, rec.FileName, rec.Size, rec.DeviceID))
-		_ = a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody)
+				html.EscapeString(rec.GameName), html.EscapeString(rec.TitleID), html.EscapeString(rec.FileName), rec.Size, html.EscapeString(rec.DeviceID)))
+		if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (save_backup -> admin " + adminTo + "): " + err.Error())
+		} else {
+			a.Engine().Log("Email sent (save_backup -> admin " + adminTo + "): " + rec.TitleID)
+		}
 	}()
 }
 

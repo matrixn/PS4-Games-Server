@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.52
+
+- Add **`admin.email`** (`PS4_ADMIN_EMAIL`) to administrator config and expose an **Administrator email** field under **Settings → General → Security** (alongside username and password). Display it for the primary setup admin in **Users** (`GET /api/v1/users`).
+- Route **all** administrator notifications (`new_user`, `console_paired` admin copy, `save_backup`, `daily_digest`, `weekly_digest`, `error_alert`, and default `email/test` target) strictly to `effectiveAdminRecipients` (`admin.email` combined with optional `email.admin_recipients`, deduplicated).
+- Fix bug where newly registered users received the admin **New User Registered** HTML template (`TOTAL USERS`) with subject `"Welcome to Playarr — <name>"`; users now receive only the dedicated welcome + activation email (`"Welcome to Playarr — Activate your account"`) containing their `XXXX-XXXX` code, `/verify?token=...` link, and `/recovery` link.
+- Split **Console Activated** notifications so admins receive server-wide counts while users receive a user-facing **Console Linked** email (`renderConsolePairedUserEmail`) without `Server Total`.
+- Serialize Gmail OAuth2 token refresh/send calls (`gmailSendMu`) to prevent concurrent registration emails from racing, escape HTML fields in save-backup emails, and log `save_backup` email outcomes.
+- Only auto-fill `email.admin_recipients` from the connected sender Gmail account when both `admin.email` and `admin_recipients` are empty.
+
 ## 0.2.51
 
 - Log explicit `SENT`, `SKIPPED`, and `FAILED` outcomes for `new_user`, `welcome`, `activation`, and `console_paired` emails in **System → Logs** instead of silently discarding send errors.
