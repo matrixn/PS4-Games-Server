@@ -124,3 +124,22 @@ func TestOriginsAndDurationBounds(t *testing.T) {
 		t.Fatal("overflow duration accepted")
 	}
 }
+func TestUsersEnvVars(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("PS4_USERS_ENABLED", "true")
+	t.Setenv("PS4_USERS_ALLOW_REGISTRATION", "true")
+	t.Setenv("PS4_USERS_SESSION_TIMEOUT_MINUTES", "60")
+	t.Setenv("PS4_GOOGLE_CLIENT_ID", "client-id.apps.googleusercontent.com")
+	t.Setenv("PS4_GOOGLE_CLIENT_SECRET", "secret-val")
+	t.Setenv("PS4_GOOGLE_REDIRECT_URL", "http://nas:3000/api/v1/auth/google/callback")
+	c, err := Load(p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Users.Enabled || !c.Users.AllowRegistration || c.Users.SessionTimeoutMinutes != 60 ||
+		c.Users.GoogleClientID != "client-id.apps.googleusercontent.com" ||
+		c.Users.GoogleClientSecret != "secret-val" ||
+		c.Users.GoogleRedirectURL != "http://nas:3000/api/v1/auth/google/callback" {
+		t.Fatalf("unexpected users config: %+v", c.Users)
+	}
+}

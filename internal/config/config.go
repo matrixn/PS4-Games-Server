@@ -77,7 +77,7 @@ var SafeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$`)
 
 // Nonempty network settings override JSON. Other settings seed missing keys only.
 var Env = map[string]string{
-	"PS4_LISTEN": "listen", "PS4_DOWNLOAD_LISTEN": "download_listen", "PS4_PUBLIC_URL": "public_url", "PS4_DOWNLOAD_URL": "download_url", "PS4_DATA_DIR": "data_dir", "PS4_BACKGROUND": "background", "PS4_MAPPINGS": "mappings", "PS4_SCAN_STARTUP": "scan.startup", "PS4_SCAN_INTERVAL_MINUTES": "scan.interval_minutes", "PS4_ADMIN_USERNAME": "admin.username", "PS4_ADMIN_PASSWORD": "admin.password", "PS4_IGDB_ENABLED": "igdb.enabled", "PS4_IGDB_CLIENT_ID": "igdb.client_id", "PS4_IGDB_CLIENT_SECRET": "igdb.client_secret", "PS4_IGDB_POSITIVE_DAYS": "igdb.positive_days", "PS4_IGDB_NEGATIVE_DAYS": "igdb.negative_days", "PS4_IGDB_INTERVAL_MS": "igdb.interval_ms", "PS4_USERS_ENABLED": "users.enabled", "PS4_USERS_ALLOW_REGISTRATION": "users.allow_registration", "PS4_GOOGLE_CLIENT_ID": "users.google_client_id", "PS4_GOOGLE_CLIENT_SECRET": "users.google_client_secret", "PS4_GOOGLE_REDIRECT_URL": "users.google_redirect_url",
+	"PS4_LISTEN": "listen", "PS4_DOWNLOAD_LISTEN": "download_listen", "PS4_PUBLIC_URL": "public_url", "PS4_DOWNLOAD_URL": "download_url", "PS4_DATA_DIR": "data_dir", "PS4_BACKGROUND": "background", "PS4_MAPPINGS": "mappings", "PS4_SCAN_STARTUP": "scan.startup", "PS4_SCAN_INTERVAL_MINUTES": "scan.interval_minutes", "PS4_ADMIN_USERNAME": "admin.username", "PS4_ADMIN_PASSWORD": "admin.password", "PS4_IGDB_ENABLED": "igdb.enabled", "PS4_IGDB_CLIENT_ID": "igdb.client_id", "PS4_IGDB_CLIENT_SECRET": "igdb.client_secret", "PS4_IGDB_POSITIVE_DAYS": "igdb.positive_days", "PS4_IGDB_NEGATIVE_DAYS": "igdb.negative_days", "PS4_IGDB_INTERVAL_MS": "igdb.interval_ms", "PS4_USERS_ENABLED": "users.enabled", "PS4_USERS_ALLOW_REGISTRATION": "users.allow_registration", "PS4_USERS_SESSION_TIMEOUT_MINUTES": "users.session_timeout_minutes", "PS4_GOOGLE_CLIENT_ID": "users.google_client_id", "PS4_GOOGLE_CLIENT_SECRET": "users.google_client_secret", "PS4_GOOGLE_REDIRECT_URL": "users.google_redirect_url",
 }
 
 func Load(path string, seed bool) (Config, error) {
@@ -129,13 +129,13 @@ func Load(path string, seed bool) (Config, error) {
 			last := parts[len(parts)-1]
 			var v any = value
 			switch key {
-			case "scan.startup", "igdb.enabled":
+			case "scan.startup", "igdb.enabled", "users.enabled", "users.allow_registration":
 				x, err := strconv.ParseBool(value)
 				if err != nil {
 					return Config{}, fmt.Errorf("invalid %s", name)
 				}
 				v = x
-			case "scan.interval_minutes", "igdb.positive_days", "igdb.negative_days", "igdb.interval_ms":
+			case "scan.interval_minutes", "igdb.positive_days", "igdb.negative_days", "igdb.interval_ms", "users.session_timeout_minutes":
 				x, err := strconv.Atoi(value)
 				if err != nil || x < 0 {
 					return Config{}, fmt.Errorf("invalid %s", name)

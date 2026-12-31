@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.45
+
+- Fix env var parsing in `internal/config/config.go` for `PS4_USERS_ENABLED`, `PS4_USERS_ALLOW_REGISTRATION` (booleans), and `PS4_USERS_SESSION_TIMEOUT_MINUTES` (integer) so Docker containers no longer fail with `invalid PS4_USERS_ENABLED` / `invalid PS4_USERS_ALLOW_REGISTRATION`.
+- Add unit test in `internal/config/config_test.go`.
+
 ## 0.2.44
 
 - Hide the sidebar, global search, top action icons, and footer on `/login` and `/setup` (`body.auth-screen`) for a clean centered auth screen.
