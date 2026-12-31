@@ -14,8 +14,12 @@ Keep your PS4 `.pkg` files on a PC or NAS and browse them from your PS4. **Playa
 - **Organized `*arr`-Style Settings & System**: dedicated pages for `Folders`, `Scanning`, `Metadata`, `General` (with sticky top `Save Changes` toolbar, Security password confirmation & UI preferences), `Status`, `Tasks`, and `Logs` (with level filtering, download & weekly prune).
 - **Multi-Language Support (EN / RO)**: built-in English and Romanian translations (`lang/en.json`, `lang/ro.json`), switchable live from `Settings → General → UI Language`.
 - **Scheduled Artwork Cache Task**: hourly background task that caches missing artwork only (never overwriting valid files), plus manual `Missing Only` / `Replace All` execution from `System → Tasks`.
-- **`yt-dlp` Video Stream Proxy**: standalone multi-arch `yt-dlp` bundled in Docker + `GET /video/stream?id=<youtube_id>&redirect=1` endpoint for direct H.264 MP4 streaming to PS4 (`libSceAvPlayer`).
-- **Leaner CI**: removed flaky `macos-latest` runner; publishes multi-arch `amd64`/`arm64` Docker images to `ghcr.io/matrixn/ps4-games-server:latest`.
+- **`yt-dlp` + `ffmpeg` 1080p HLS Video Cache & Player**: standalone multi-arch `yt-dlp` + `ffmpeg` bundled in Docker, live 1080p HLS streaming (`/hls/<id>/index.m3u8` + `/watch/<id>` HTML5 player with Prev/Next trailers), persistent `<id>/{mp4,hls}` layout (`PS4_VIDEO_CACHE_DIR`), DB reconciliation, one-time migration task, and dedicated **`Video Cache`** page (`/library?view=videos`).
+- **DLC / Update Filename Parser (`file_info`)**: extracts versions, `A→V` delta, backport/firmware targets (`5.05`, `7.00-12.50`), `Fix Game Info`, `FXD`, `Repack`, `Pre-Order`, languages (`RUS`, `FR`, `ENG`), scope (`Text`/`Voice`), and release groups; shown with file path, colored badges, and `Copy Path` in Updates/DLC tables.
+- **Deep Plaintext PKG Metadata & `Inspect PKG`**: parses `TITLE_00..TITLE_30` languages, `PUBTOOLINFO` (`build_date`, `sdk_version`), `PARENTAL_LEVEL`, `entry_names` (`0x0200`), `pic0`/`pic1`, and `changeinfo*.xml` patch notes (`Changelog` modal). Adds **`Inspect PKG`** next to `Refresh & Scan` to compare PKG vs Metadata and highlight PKG-sourced values in subtle bold (`.src-pkg`).
+- **Opt-In Multi-User System, Google Sign-In, `/activate` Pairing & Cloud Saves**: admin toggle in `Settings → General`, Google OAuth2 + local registration, PS4 device-code pairing at `/activate`, **`/consoles`** live installed games dashboard with save backup status (`Synced`, `Needs Backup`, `Cloud Newer`, `No Backup`), and isolated save backup upload/download/delete (`/api/v1/saves/*`).
+- **Observability, Toasts & Reliability**: configurable popup toast notifications (position, 1–20s slider, progress bar, hover pause, click-to-copy), live progress bars + mini-logs under every scheduled task, dedicated API Access & Video Logs (with stacktraces), automatic 6h/7d log pruning, and local `/covers/...` URL rewriting on `/feeds/` and `/api/v1/library`.
+- **Leaner CI**: runs push builds on `v*` tags only (skipping `main`/`master`); publishes multi-arch `amd64`/`arm64` Docker images to `ghcr.io/matrixn/ps4-games-server:latest`.
 
 You can also browse the whole library in a web browser. The server runs as one executable on Windows, Linux or macOS, or in Docker on a NAS. No database or additional runtime is needed for the executable.
 
@@ -71,18 +75,55 @@ services:
     ports:
       - "3000:8080"
     environment:
-      PS4_LISTEN: :8080
+      PS4_LISTEN: ":8080"
       PS4_DATA_DIR: /data
-      PS4_PUBLIC_URL: http://192.168.1.20:3000
+      PS4_PUBLIC_URL: "http://192.168.1.20:3000"
       PS4_SCAN_STARTUP: "true"
       PS4_SCAN_INTERVAL_MINUTES: "5"
       PS4_MAPPINGS: '[{"id":"games","path":"/packages","category":"games","enabled":true}]'
+      # Persistent 1080p MP4/HLS video cache
+      PS4_VIDEO_CACHE_DIR: /media-streams
+      PS4_VIDEO_CACHE_MAX_GB: "10"
+      # Optional: Multi-user system, Google OAuth2 Sign-In & PS4 /activate pairing
+      # PS4_USERS_ENABLED: "true"
+      # PS4_USERS_ALLOW_REGISTRATION: "true"
+      # PS4_GOOGLE_CLIENT_ID: "xxxx.apps.googleusercontent.com"
+      # PS4_GOOGLE_CLIENT_SECRET: "GOCSPX-xxxx"
+      # PS4_GOOGLE_REDIRECT_URL: "http://192.168.1.20:3000/api/v1/auth/google/callback"
     volumes:
       - /volume1/Games/_PS4/games:/packages:ro
       - /volume1/docker/dockers/ps4gamesserver/config:/config
       - /volume1/docker/dockers/ps4gamesserver/data:/data
+      - /volume1/docker/dockers/ps4gamesserver/media-streams:/media-streams
     restart: unless-stopped
 ```
+
+### Optional: Multi-User, Google Sign-In & Console Pairing (`/activate`)
+
+1. Enable **Users, Google Sign-In & Console Pairing** in **Settings → General** (or set `PS4_USERS_ENABLED: "true"` in Compose).
+2. For **Google Sign-In**, open [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** (`Web application`), and add `<PS4_PUBLIC_URL>/api/v1/auth/google/callback` under **Authorized redirect URIs**. *(Note: Google requires HTTPS for public domains outside `localhost`.)*
+3. Paste the Client ID and Client Secret in **Settings → General** (or pass `PS4_GOOGLE_CLIENT_ID` / `PS4_GOOGLE_CLIENT_SECRET` via Compose) and save.
+4. On the PS4 (**Playarr r50.47+**), open **Settings → Accounts → Link Console / Account (`/activate`)** to get a unique `XXXX-XXXX` code.
+5. Sign in to Playarr in your browser, open **`/activate`**, enter the code, and press **X** again on the PS4 to link the console and sync live installed games + save metadata.
+6. View your linked consoles, live installed games, save sync badges (`Synced`, `Needs Backup`, `Cloud Newer`, `No Backup`), and upload/download save backups at **`/consoles`**.
+
+### Persistent Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PS4_LISTEN` | `:8080` | HTTP listen address inside the container |
+| `PS4_DATA_DIR` | `data` | Persistent data dir (`catalogs`, `covers`, `users.json`, `saves/`) |
+| `PS4_PUBLIC_URL` | — | LAN/HTTPS origin reachable by PS4 clients |
+| `PS4_SCAN_STARTUP` | `true` | Run a package scan automatically on startup |
+| `PS4_SCAN_INTERVAL_MINUTES` | `0` | Periodic scan interval (`0` = manual only) |
+| `PS4_MAPPINGS` | `[]` | JSON array of `{id, path, category, enabled}` folder mappings |
+| `PS4_VIDEO_CACHE_DIR` | `<data>/video-cache` | Persistent directory for `<video_id>/{mp4,hls}` and `index.json` |
+| `PS4_VIDEO_CACHE_MAX_GB` | `4` | Video cache size cap in GB |
+| `PS4_USERS_ENABLED` | `false` | Enable multi-user accounts, `/activate` pairing, `/consoles` & cloud saves |
+| `PS4_USERS_ALLOW_REGISTRATION` | `false` | Allow local email/password sign-up on `/login` |
+| `PS4_GOOGLE_CLIENT_ID` | — | Google OAuth2 Client ID |
+| `PS4_GOOGLE_CLIENT_SECRET` | — | Google OAuth2 Client Secret |
+| `PS4_GOOGLE_REDIRECT_URL` | `<public>/api/v1/auth/google/callback` | Google OAuth2 Authorized Redirect URI |
 
 3. From `/volume1/docker`, start it and read the setup link:
 

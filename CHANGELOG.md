@@ -28,6 +28,10 @@
 - Add unit tests covering real filenames from the live feed (`internal/ps4/filename_test.go`).
 - Add EN/RO translations for the new Updates/DLC table columns and `Copy Path`.
 
+## 0.2.39
+
+- Remove untracked local `.codex-attachments/` entries from `SOURCE_MAP.md` so CI `source-map.go -check` passes cleanly.
+
 ## 0.2.38
 
 - Serve cached local `/covers/...` URLs in both `/api/v1/library` and `/feeds/<category>` when valid image files exist on disk (`withLocalCovers`).
@@ -36,6 +40,64 @@
 - Add periodic server-side log pruning (`pruneOldLogs(7*24*time.Hour)` every 6h) for API and video logs.
 - Harden login rate-limiter IP extraction via `clientRemoteIP()` fallback when `net.SplitHostPort` fails.
 - Regenerate `SOURCE_MAP.md`.
+
+## 0.2.37
+
+- Reorganize video cache on disk to `<video_id>/{mp4/<id>.mp4, hls/{index.m3u8, seg*.ts}}`.
+- Add `Migrate MP4s & Build HLS (One-Time)` task (`POST /api/v1/tasks/migrate-videos`), `Verify & Build Missing HLS (1080p)`, and `Force Rebuild All HLS (1080p)`.
+- Prioritize `/hls/<id>/index.m3u8` in `/watch/<id>`.
+
+## 0.2.36
+
+- Add internal video cache DB reconciliation (`reconcileVideoCacheDB`), `GET /api/v1/video-cache`, and clearer task labels (`Missing Only` vs `Overwrite All`).
+
+## 0.2.35
+
+- Add live 1080p HLS streaming (`GET /hls/<id>/index.m3u8` + `GET /hls/<id>/segNNN.ts`) using lossless `ffmpeg -c copy -bsf:v h264_mp4toannexb` (3s segments).
+
+## 0.2.34
+
+- Fix `yt-dlp` 1080p temp output path (`.tmp.mp4` instead of `.mp4.part`), pass `--ffmpeg-location filepath.Dir(ffmpegBin)`, and use `Merger+ffmpeg_o:-movflags +faststart`.
+
+## 0.2.33
+
+- Add live progress bars and mini-logs (`taskStatus` + 1.5s polling) under every scheduled task in `System → Tasks`.
+
+## 0.2.32
+
+- Add `PS4_VIDEO_CACHE_DIR` dedicated volume support (`/media-streams`) and persistent `index.json` DB.
+
+## 0.2.31
+
+- Bundle `ffmpeg` in Docker, add 1080p H.264+AAC faststart MP4 caching, and background `Pre-cache Missing Videos (1080p)` task (`PS4_VIDEO_CACHE_MAX_GB`).
+
+## 0.2.30
+
+- Pre-warm `yt-dlp` cache via XHR before attaching `<video>.src` on `/watch/<id>` to avoid cold-start timeouts.
+
+## 0.2.29
+
+- Add Playarr HTML5 `GET /watch/<id>` player page (`-10s`, `Play/Pause`, `+10s`, `Mute`, `Fullscreen`).
+
+## 0.2.28
+
+- Add configurable popup toast notifications (position dropdown, 1–20s slider, progress bar, hover pause, click-to-copy with LAN HTTP fallback, EN/RO translations).
+
+## 0.2.27
+
+- Add direct HTTP streaming proxy `GET /video/play/<id>.mp4` with `Range`/`206` support.
+
+## 0.2.26
+
+- Add dedicated Video Logs endpoint and UI tab with error stacktraces, and trigger CI push builds on `v*` tags only.
+
+## 0.2.25
+
+- Fix mutex deadlock in `recordHistory` (read `DataDir` before locking).
+
+## 0.2.24
+
+- Add `nodejs` runtime and `--js-runtimes node` for `yt-dlp` YouTube extraction.
 
 ## 0.2.17
 
