@@ -551,6 +551,11 @@
         dl.href = releaseData.local_download_url;
         relRight.append(dl);
       }
+      if (releaseData && releaseData.branded_local_ready && releaseData.branded_download_url) {
+        const bdl = h('a', 'guide-dl-btn secondary', '⬇ Branded PKG (' + (releaseData.branded_asset_name || 'pre-configured') + ')');
+        bdl.href = releaseData.branded_download_url;
+        relRight.append(bdl);
+      }
       if (releaseData && releaseData.github_download_url) {
         const gh = h('a', 'guide-dl-btn secondary', tr.relDownloadGH);
         gh.href = releaseData.github_download_url;

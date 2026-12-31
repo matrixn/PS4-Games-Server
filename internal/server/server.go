@@ -559,6 +559,10 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.download(w, r)
 			return
 		}
+		if p == "/downloads/playarr-client.pkg" || p == "/downloads/playarr-client-branded.pkg" {
+			a.clientReleaseDownload(w, r)
+			return
+		}
 		if downloadOnly {
 			http.NotFound(w, r)
 			return
@@ -570,10 +574,6 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			fail(w, 405, "GET or HEAD required")
-			return
-		}
-		if p == "/downloads/playarr-client.pkg" {
-			a.clientReleaseDownload(w, r)
 			return
 		}
 		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/recovery" || p == "/confirm-code" || p == "/verify" || p == "/guide" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {

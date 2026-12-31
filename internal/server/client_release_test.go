@@ -75,19 +75,28 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 		t.Fatalf("Accept-Language lang detection failed: %d %s", wAL.Code, wAL.Body.String())
 	}
 
-	// Seed a mirrored PKG file & state to verify release status + direct download
+	// Seed a mirrored clean + branded PKG file & state to verify release status + direct downloads
 	dir := a.clientReleaseDir(c)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	samplePKG := []byte("FAKEPKG-CONTENT-FOR-TEST")
+	sampleBranded := []byte("FAKEBRANDED-CONTENT-FOR-TEST")
 	if err := os.WriteFile(filepath.Join(dir, "PS4Game_installer-r50.48.pkg"), samplePKG, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "PS4Game_installer-r50.48_branded.pkg"), sampleBranded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !isBrandedPKG("PS4Game_installer-r50.48_branded.pkg") || isBrandedPKG("PS4Game_installer-r50.48.pkg") {
+		t.Fatal("isBrandedPKG mismatch")
 	}
 	if err := a.saveClientReleaseState(c, clientReleaseState{
 		Repo: clientGitHubRepo, Tag: "r50.48", AssetName: "PS4Game_installer-r50.48.pkg",
 		AssetSize: int64(len(samplePKG)), LocalFile: "PS4Game_installer-r50.48.pkg",
-		LocalSize: int64(len(samplePKG)), CheckedAt: "2027-01-01T00:00:00Z",
+		LocalSize: int64(len(samplePKG)), BrandedAssetName: "PS4Game_installer-r50.48_branded.pkg",
+		BrandedAssetSize: int64(len(sampleBranded)), BrandedLocalFile: "PS4Game_installer-r50.48_branded.pkg",
+		BrandedLocalSize: int64(len(sampleBranded)), CheckedAt: "2027-01-01T00:00:00Z",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +107,10 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 	}
 	var rel map[string]any
 	_ = json.Unmarshal(rw.Body.Bytes(), &rel)
-	if rel["tag"] != "r50.48" || rel["local_ready"] != true || rel["local_download_url"] != "/downloads/playarr-client.pkg" || rel["server_url"] != "https://playarr.example.com" {
+	if rel["tag"] != "r50.48" || rel["local_ready"] != true || rel["local_download_url"] != "/downloads/playarr-client.pkg" ||
+		rel["bgft_download_url"] != "https://playarr.example.com/downloads/playarr-client.pkg" ||
+		rel["branded_local_ready"] != true || rel["branded_download_url"] != "/downloads/playarr-client-branded.pkg" ||
+		rel["server_url"] != "https://playarr.example.com" {
 		t.Fatalf("unexpected release JSON: %+v", rel)
 	}
 
@@ -108,6 +120,15 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 	}
 	if !strings.Contains(dw.Header().Get("Content-Disposition"), "PS4Game_installer-r50.48.pkg") {
 		t.Fatalf("missing attachment filename header: %q", dw.Header().Get("Content-Disposition"))
+	}
+	bw := request(t, h, "GET", "/downloads/playarr-client-branded.pkg", nil, nil, "")
+	if bw.Code != 200 || !bytes.Equal(bw.Body.Bytes(), sampleBranded) {
+		t.Fatalf("branded download mismatch: %d %q", bw.Code, bw.Body.String())
+	}
+	// Verify HTTP download-only handler also serves client PKG routes.
+	dh := a.Handler(true)
+	if dhw := request(t, dh, "GET", "/downloads/playarr-client.pkg", nil, nil, ""); dhw.Code != 200 {
+		t.Fatalf("downloadOnly handler failed for client PKG: %d", dhw.Code)
 	}
 
 	// Verify sync tasks appear in /api/v1/tasks for admin

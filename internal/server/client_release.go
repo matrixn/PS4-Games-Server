@@ -52,6 +52,11 @@ type clientReleaseState struct {
 	GitHubDownloadURL string `json:"github_download_url,omitempty"`
 	LocalFile         string `json:"local_file,omitempty"`
 	LocalSize         int64  `json:"local_size,omitempty"`
+	BrandedAssetName  string `json:"branded_asset_name,omitempty"`
+	BrandedAssetSize  int64  `json:"branded_asset_size,omitempty"`
+	BrandedGitHubURL  string `json:"branded_github_url,omitempty"`
+	BrandedLocalFile  string `json:"branded_local_file,omitempty"`
+	BrandedLocalSize  int64  `json:"branded_local_size,omitempty"`
 	CheckedAt         string `json:"checked_at,omitempty"`
 	DownloadedAt      string `json:"downloaded_at,omitempty"`
 	LastError         string `json:"last_error,omitempty"`
@@ -109,8 +114,8 @@ func allowedGitHubURL(raw string) bool {
 	return h == "github.com" || h == "objects.githubusercontent.com" || h == "release-assets.githubusercontent.com"
 }
 
-func (a *App) localPKGPath(c config.Config, st clientReleaseState) (string, int64, bool) {
-	name := safePKGName(st.LocalFile)
+func (a *App) localPKGFilePath(c config.Config, rawFile string) (string, int64, bool) {
+	name := safePKGName(rawFile)
 	if name == "" {
 		return "", 0, false
 	}
@@ -120,6 +125,62 @@ func (a *App) localPKGPath(c config.Config, st clientReleaseState) (string, int6
 		return "", 0, false
 	}
 	return p, fi.Size(), true
+}
+
+func (a *App) localPKGPath(c config.Config, st clientReleaseState) (string, int64, bool) {
+	return a.localPKGFilePath(c, st.LocalFile)
+}
+
+func isBrandedPKG(name string) bool {
+	return strings.HasSuffix(strings.ToLower(name), "_branded.pkg")
+}
+
+func (a *App) downloadGitHubPKG(ctx context.Context, dir, assetName, assetURL string) (int64, error) {
+	httpClient := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 5 {
+				return errors.New("too many redirects")
+			}
+			if !allowedGitHubURL(req.URL.String()) {
+				return fmt.Errorf("blocked redirect host: %s", req.URL.Hostname())
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", assetURL, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "Playarr-Server/"+Version)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return 0, fmt.Errorf("GitHub download HTTP %d", resp.StatusCode)
+	}
+	tmp, err := os.CreateTemp(dir, ".client-pkg-*")
+	if err != nil {
+		return 0, err
+	}
+	tmpPath := tmp.Name()
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxClientPKGBytes+1))
+	closeErr := tmp.Close()
+	if err != nil || closeErr != nil || n <= 0 || n > maxClientPKGBytes {
+		_ = os.Remove(tmpPath)
+		if err != nil {
+			return 0, err
+		}
+		return 0, errors.New("download failed or exceeded 128 MB limit")
+	}
+	destPath := filepath.Join(dir, assetName)
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	return n, nil
 }
 
 type ghReleasePayload struct {
@@ -187,16 +248,22 @@ func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force 
 
 	var assetName, assetURL string
 	var assetSize int64
+	var bName, bURL string
+	var bSize int64
 	for _, as := range rel.Assets {
 		safe := safePKGName(as.Name)
-		if safe != "" && allowedGitHubURL(as.BrowserDownloadURL) {
-			assetName = safe
-			assetURL = as.BrowserDownloadURL
-			assetSize = as.Size
-			break
+		if safe == "" || !allowedGitHubURL(as.BrowserDownloadURL) {
+			continue
+		}
+		if isBrandedPKG(safe) {
+			if bName == "" {
+				bName, bURL, bSize = safe, as.BrowserDownloadURL, as.Size
+			}
+		} else if assetName == "" {
+			assetName, assetURL, assetSize = safe, as.BrowserDownloadURL, as.Size
 		}
 	}
-	if assetName == "" {
+	if assetName == "" && bName == "" {
 		msg := fmt.Sprintf("Release %s has no .pkg asset attached", rel.TagName)
 		st.Tag = rel.TagName
 		st.ReleaseName = rel.Name
@@ -219,94 +286,51 @@ func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force 
 		st.ReleaseURL = rel.HTMLURL
 	}
 	st.Notes = notes
-	st.AssetName = assetName
-	st.AssetSize = assetSize
-	st.GitHubDownloadURL = assetURL
-
-	_, curSize, curReady := a.localPKGPath(c, st)
-	if !force && curReady && st.LocalFile == assetName && (assetSize <= 0 || curSize == assetSize) {
-		st.LastError = ""
-		_ = a.saveClientReleaseState(c, st)
-		summary := fmt.Sprintf("Up to date: %s (%s, %.1f MB)", rel.TagName, assetName, float64(curSize)/(1024*1024))
-		a.taskUpdate(taskID, 2, 2, summary, summary)
-		a.taskFinish(taskID, "complete", summary, "")
-		return
+	if assetName != "" {
+		st.AssetName, st.AssetSize, st.GitHubDownloadURL = assetName, assetSize, assetURL
 	}
-
-	a.taskUpdate(taskID, 1, 2, fmt.Sprintf("Downloading %s (%s)...", assetName, rel.TagName), fmt.Sprintf("Downloading %s from GitHub...", assetName))
-	if err := os.MkdirAll(a.clientReleaseDir(c), 0o755); err != nil {
-		st.LastError = err.Error()
-		_ = a.saveClientReleaseState(c, st)
-		a.taskFinish(taskID, "failed", "", err.Error())
-		return
-	}
-
-	httpClient := &http.Client{
-		Timeout: 5 * time.Minute,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > 5 {
-				return errors.New("too many redirects")
-			}
-			if !allowedGitHubURL(req.URL.String()) {
-				return fmt.Errorf("blocked redirect host: %s", req.URL.Hostname())
-			}
-			return nil
-		},
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", assetURL, nil)
-	if err != nil {
-		st.LastError = err.Error()
-		_ = a.saveClientReleaseState(c, st)
-		a.taskFinish(taskID, "failed", "", err.Error())
-		return
-	}
-	req.Header.Set("User-Agent", "Playarr-Server/"+Version)
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		st.LastError = err.Error()
-		_ = a.saveClientReleaseState(c, st)
-		a.taskFinish(taskID, "failed", "", err.Error())
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		msg := fmt.Sprintf("GitHub download HTTP %d", resp.StatusCode)
-		st.LastError = msg
-		_ = a.saveClientReleaseState(c, st)
-		a.taskFinish(taskID, "failed", "", msg)
-		return
+	if bName != "" {
+		st.BrandedAssetName, st.BrandedAssetSize, st.BrandedGitHubURL = bName, bSize, bURL
 	}
 
 	dir := a.clientReleaseDir(c)
-	tmp, err := os.CreateTemp(dir, ".client-pkg-*")
-	if err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		st.LastError = err.Error()
 		_ = a.saveClientReleaseState(c, st)
 		a.taskFinish(taskID, "failed", "", err.Error())
-		return
-	}
-	tmpPath := tmp.Name()
-	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxClientPKGBytes+1))
-	closeErr := tmp.Close()
-	if err != nil || closeErr != nil || n <= 0 || n > maxClientPKGBytes {
-		_ = os.Remove(tmpPath)
-		msg := "download failed or exceeded 128 MB limit"
-		if err != nil {
-			msg = err.Error()
-		}
-		st.LastError = msg
-		_ = a.saveClientReleaseState(c, st)
-		a.taskFinish(taskID, "failed", "", msg)
 		return
 	}
 
-	destPath := filepath.Join(dir, assetName)
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		_ = os.Remove(tmpPath)
-		st.LastError = err.Error()
-		_ = a.saveClientReleaseState(c, st)
-		a.taskFinish(taskID, "failed", "", err.Error())
-		return
+	downloaded := 0
+	if assetName != "" {
+		_, curSize, curReady := a.localPKGFilePath(c, st.LocalFile)
+		if force || !curReady || st.LocalFile != assetName || (assetSize > 0 && curSize != assetSize) {
+			a.taskUpdate(taskID, 0, 2, fmt.Sprintf("Downloading %s (%s)...", assetName, rel.TagName), "Downloading clean PKG "+assetName)
+			n, err := a.downloadGitHubPKG(ctx, dir, assetName, assetURL)
+			if err != nil {
+				st.LastError = err.Error()
+				_ = a.saveClientReleaseState(c, st)
+				a.taskFinish(taskID, "failed", "", err.Error())
+				return
+			}
+			st.LocalFile, st.LocalSize = assetName, n
+			downloaded++
+		}
+	}
+	if bName != "" {
+		_, curBSize, curBReady := a.localPKGFilePath(c, st.BrandedLocalFile)
+		if force || !curBReady || st.BrandedLocalFile != bName || (bSize > 0 && curBSize != bSize) {
+			a.taskUpdate(taskID, 1, 2, fmt.Sprintf("Downloading %s (%s)...", bName, rel.TagName), "Downloading branded PKG "+bName)
+			n, err := a.downloadGitHubPKG(ctx, dir, bName, bURL)
+			if err != nil {
+				st.LastError = err.Error()
+				_ = a.saveClientReleaseState(c, st)
+				a.taskFinish(taskID, "failed", "", err.Error())
+				return
+			}
+			st.BrandedLocalFile, st.BrandedLocalSize = bName, n
+			downloaded++
+		}
 	}
 	// Remove older mirrored PKG files so disk stays clean.
 	if entries, err := os.ReadDir(dir); err == nil {
@@ -315,24 +339,26 @@ func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force 
 				continue
 			}
 			nm := ent.Name()
-			if nm != assetName && strings.HasSuffix(strings.ToLower(nm), ".pkg") {
+			if nm != st.LocalFile && nm != st.BrandedLocalFile && strings.HasSuffix(strings.ToLower(nm), ".pkg") {
 				_ = os.Remove(filepath.Join(dir, nm))
 			}
 		}
 	}
-
-	st.LocalFile = assetName
-	st.LocalSize = n
-	st.DownloadedAt = time.Now().UTC().Format(time.RFC3339)
+	if downloaded > 0 {
+		st.DownloadedAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	st.LastError = ""
 	if err := a.saveClientReleaseState(c, st); err != nil {
 		a.taskFinish(taskID, "failed", "", err.Error())
 		return
 	}
-	summary := fmt.Sprintf("Mirrored %s (%s, %.1f MB)", rel.TagName, assetName, float64(n)/(1024*1024))
+	summary := fmt.Sprintf("Up to date: %s (clean: %v, branded: %v)", rel.TagName, st.LocalFile != "", st.BrandedLocalFile != "")
+	if downloaded > 0 {
+		summary = fmt.Sprintf("Mirrored %s (%d file(s), clean: %s, branded: %s)", rel.TagName, downloaded, st.LocalFile, st.BrandedLocalFile)
+	}
 	a.taskUpdate(taskID, 2, 2, summary, summary)
 	a.taskFinish(taskID, "complete", summary, "")
-	a.Engine().Log("Client PKG mirrored: " + summary)
+	a.Engine().Log("Client PKG sync: " + summary)
 }
 
 func (a *App) clientReleaseAPI(w http.ResponseWriter, r *http.Request) {
@@ -343,34 +369,56 @@ func (a *App) clientReleaseAPI(w http.ResponseWriter, r *http.Request) {
 	c := a.Config()
 	st := a.loadClientReleaseState(c)
 	_, size, ready := a.localPKGPath(c, st)
+	_, bSize, bReady := a.localPKGFilePath(c, st.BrandedLocalFile)
 	if st.CheckedAt == "" {
 		go a.syncClientReleaseTask(a.ctx, c, false)
 	} else if ts, err := time.Parse(time.RFC3339, st.CheckedAt); err == nil && time.Since(ts) > 6*time.Hour {
 		go a.syncClientReleaseTask(a.ctx, c, false)
 	}
-	localURL := ""
+	dlBase := c.Downloads()
+	localURL, bgftURL := "", ""
 	if ready {
 		localURL = "/downloads/playarr-client.pkg"
+		if dlBase != "" {
+			bgftURL = dlBase + localURL
+		}
+	}
+	bLocalURL, bBgftURL := "", ""
+	if bReady {
+		bLocalURL = "/downloads/playarr-client-branded.pkg"
+		if dlBase != "" {
+			bBgftURL = dlBase + bLocalURL
+		}
 	}
 	jsonOut(w, 200, map[string]any{
-		"repo":                st.Repo,
-		"tag":                 st.Tag,
-		"release_name":        st.ReleaseName,
-		"published_at":        st.PublishedAt,
-		"release_url":         st.ReleaseURL,
-		"notes":               st.Notes,
-		"asset_name":          st.AssetName,
-		"asset_size":          st.AssetSize,
-		"github_download_url": st.GitHubDownloadURL,
-		"local_ready":         ready,
-		"local_file":          st.LocalFile,
-		"local_size":          size,
-		"local_download_url":  localURL,
-		"checked_at":          st.CheckedAt,
-		"downloaded_at":       st.DownloadedAt,
-		"last_error":          st.LastError,
-		"server_url":          strings.TrimRight(c.PublicURL, "/"),
-		"server_version":      Version,
+		"repo":                      st.Repo,
+		"tag":                       st.Tag,
+		"release_name":              st.ReleaseName,
+		"published_at":              st.PublishedAt,
+		"release_url":               st.ReleaseURL,
+		"notes":                     st.Notes,
+		"asset_name":                st.AssetName,
+		"asset_size":                st.AssetSize,
+		"github_download_url":       st.GitHubDownloadURL,
+		"local_ready":               ready,
+		"local_file":                st.LocalFile,
+		"local_size":                size,
+		"local_download_url":        localURL,
+		"bgft_download_url":         bgftURL,
+		"branded_asset_name":        st.BrandedAssetName,
+		"branded_asset_size":        st.BrandedAssetSize,
+		"branded_github_url":        st.BrandedGitHubURL,
+		"branded_local_ready":       bReady,
+		"branded_local_file":        st.BrandedLocalFile,
+		"branded_local_size":        bSize,
+		"branded_download_url":      bLocalURL,
+		"bgft_branded_download_url": bBgftURL,
+		"checked_at":                st.CheckedAt,
+		"downloaded_at":             st.DownloadedAt,
+		"last_error":                st.LastError,
+		"download_url":              dlBase,
+		"server_url":                strings.TrimRight(c.PublicURL, "/"),
+		"server_version":            Version,
 	})
 }
 
@@ -379,9 +427,14 @@ func (a *App) clientReleaseDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 405, "GET or HEAD required")
 		return
 	}
+	branded := r.URL.Path == "/downloads/playarr-client-branded.pkg"
 	c := a.Config()
 	st := a.loadClientReleaseState(c)
-	p, _, ready := a.localPKGPath(c, st)
+	target := st.LocalFile
+	if branded {
+		target = st.BrandedLocalFile
+	}
+	p, _, ready := a.localPKGFilePath(c, target)
 	if !ready {
 		fail(w, 404, "Client PKG is not cached on this server yet. Ask an administrator to run 'Sync Latest Playarr Client PKG (GitHub)' under Tasks, or download from GitHub.")
 		return

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.57
+
+- Mirror **both** clean (`PS4Game_installer-*.pkg`) and branded (`*_branded.pkg`) client packages from GitHub Releases (`internal/server/client_release.go`).
+- Serve `/downloads/playarr-client.pkg` and `/downloads/playarr-client-branded.pkg` on the **HTTP download listener** (`PS4_DOWNLOAD_LISTEN` / `PS4_DOWNLOAD_URL`) too so PS4 `libSceBgft` auto-updates can always use plain HTTP even when the web UI runs behind HTTPS.
+- Expose `bgft_download_url`, `branded_local_ready`, `branded_download_url`, and `bgft_branded_download_url` in `GET /api/v1/client/release`, and show the Branded PKG download option on `/guide` when available.
+
 ## 0.2.56
 
 - Add **Library Audit & PKG Health** (`GET /api/v1/audit`, admin-only, `internal/server/audit.go`) and dedicated **System → Audit** tab:
