@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.48
+
+- Add Gmail-compatible HTML email suite (`internal/server/email_templates.go`) with inline CSS, PS4-blue Playarr header, KPI cards, horizontal library bars, and 7-day vertical download/error bar charts.
+- Add configurable **`sender_name`** formatted as RFC 2047 UTF-8 display name (`Playarr Server <email@gmail.com>`).
+- Send HTML + plain-text `multipart/alternative` emails for:
+  - **New User Registered** (to admin + welcome email to user)
+  - **Console Activated** (with linked console count summary for that account)
+  - **Daily Digest** (configurable UTC hour)
+  - **Weekly Digest — Every Saturday** (7-day trend chart, top downloads, new packages, saves, errors)
+  - **System / Client Error Alerts** (deduplicated 5 min cooldown; triggers on HTTP `5xx` and new `POST /api/v1/client/error`)
+- Add **`GET /api/v1/email/preview?template=...`** + interactive **`Preview Design`** modal (`<iframe sandbox="" srcdoc>`) and template selector for **`Send Test Email`** in **Settings → General → Email Notifications**.
+
 ## 0.2.47
 
 - Add **Email Notifications** (`internal/server/email.go`) supporting both **Gmail OAuth2** (`Connect Gmail Account` button in Admin Settings allowing a separate sender Gmail account via Gmail REST API `gmail.send` over HTTPS, zero SMTP ports needed) and **SMTP / App Password** fallback.

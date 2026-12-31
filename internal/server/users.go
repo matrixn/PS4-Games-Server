@@ -304,12 +304,15 @@ func (a *App) googleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		})
 		found = &st.Users[len(st.Users)-1]
-		a.notifyEmailEvent("new_user", "Playarr: New Google User", fmt.Sprintf("A new user signed in with Google:\n\nName: %s\nEmail: %s", info.Name, email))
 	}
 	user := *found
+	totalUsers := len(st.Users) + 1
 	_ = a.saveUsersStore(st)
 	a.newUserSessionLocked(w, r, user)
 	a.mu.Unlock()
+	if info.Sub != "" {
+		a.notifyNewUserEmail(user.Name, user.Email, "Google", totalUsers)
+	}
 
 	nextURL := "/consoles"
 	if nc, err := r.Cookie("ps4_oauth_next"); err == nil && (nc.Value == "/activate" || nc.Value == "/consoles" || nc.Value == "/library") {
@@ -377,7 +380,7 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := a.newUserSessionLocked(w, r, u)
-	a.notifyEmailEvent("new_user", "Playarr: New Local User", fmt.Sprintf("A new local account was registered:\n\nName: %s\nEmail: %s", u.Name, u.Email))
+	a.notifyNewUserEmail(u.Name, u.Email, "Local", len(st.Users)+1)
 	jsonOut(w, 201, map[string]any{"csrf": s.CSRF, "user": map[string]string{"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role}})
 }
 
@@ -741,12 +744,18 @@ func (a *App) deviceActivate(w http.ResponseWriter, r *http.Request, s session) 
 		fail(w, 500, "failed to link console")
 		return
 	}
+	userConsoleCount := 0
+	for _, d := range st.Devices {
+		if d.UserID == ownerID {
+			userConsoleCount++
+		}
+	}
 	jsonOut(w, 200, map[string]any{
 		"status":      "activated",
 		"device_id":   pc.DeviceID,
 		"device_name": devName,
 	})
-	a.notifyEmailEvent("console_paired", "Playarr: PS4 Console Paired", fmt.Sprintf("Console %s (%s) was paired by %s (%s).", devName, pc.DeviceID, s.Name, s.Email))
+	a.notifyConsolePairedEmail(devName, pc.DeviceID, s.Name, s.Email, userConsoleCount, len(st.Devices))
 }
 
 func (a *App) authDeviceBearer(r *http.Request) (DeviceRecord, bool) {
@@ -1080,7 +1089,18 @@ func (a *App) savesUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, 201, rec)
-	a.notifyEmailEvent("save_backup", "Playarr: Save Backup Uploaded", fmt.Sprintf("Save backup uploaded for %s (%s)\nFile: %s\nSize: %d bytes\nDevice: %s", rec.GameName, rec.TitleID, rec.FileName, rec.Size, rec.DeviceID))
+	go func() {
+		ec := a.loadEmailConfig()
+		if !ec.Enabled || !ec.NotifySaveBackup || ec.AdminRecipients == "" {
+			return
+		}
+		subj := fmt.Sprintf("Playarr: Save Backup Uploaded — %s", rec.TitleID)
+		txt := fmt.Sprintf("Save backup uploaded for %s (%s)\nFile: %s\nSize: %d bytes\nDevice: %s", rec.GameName, rec.TitleID, rec.FileName, rec.Size, rec.DeviceID)
+		htmlBody := emailShell("Save Backup Uploaded", rec.GameName+" ("+rec.TitleID+")",
+			fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="background:#0c1424;border:1px solid #1e2e4a;border-radius:10px;"><tr><td style="padding:14px 16px;font-size:13px;line-height:1.8;color:#cbd5e1;"><div><strong style="color:#f8fafc;">Game:</strong> %s (%s)</div><div><strong style="color:#f8fafc;">File:</strong> <code>%s</code></div><div><strong style="color:#f8fafc;">Size:</strong> %d bytes</div><div><strong style="color:#f8fafc;">Console:</strong> %s</div></td></tr></table>`,
+				rec.GameName, rec.TitleID, rec.FileName, rec.Size, rec.DeviceID))
+		_ = a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody)
+	}()
 }
 
 func (a *App) savesDownload(w http.ResponseWriter, r *http.Request) {

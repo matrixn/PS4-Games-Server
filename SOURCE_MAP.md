@@ -60,6 +60,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/scanner/testdata/catalog.golden.json`
 - `internal/server/captcha.go`
 - `internal/server/email.go`
+- `internal/server/email_templates.go`
 - `internal/server/email_test.go`
 - `internal/server/exclusions_test.go`
 - `internal/server/favorites_test.go`

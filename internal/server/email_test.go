@@ -23,7 +23,7 @@ func TestEmailConfigRedactionAndMIME(t *testing.T) {
 	}
 	defer a.Close()
 	_ = a.saveEmailConfig(EmailConfig{
-		Enabled: true, Mode: "gmail_oauth", SenderEmail: "bot@gmail.com",
+		Enabled: true, Mode: "gmail_oauth", SenderName: "Playarr Server", SenderEmail: "bot@gmail.com",
 		AdminRecipients: "admin@example.com", GmailRefreshToken: "secret-refresh-token",
 		SMTPPassword: "secret-smtp-password", NotifySaveBackup: true,
 	})
@@ -42,8 +42,31 @@ func TestEmailConfigRedactionAndMIME(t *testing.T) {
 	}
 	var got map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &got)
-	if got["gmail_connected"] != true || got["smtp_password_set"] != true {
-		t.Fatalf("expected connected flags true, got %+v", got)
+	if got["gmail_connected"] != true || got["smtp_password_set"] != true || got["sender_name"] != "Playarr Server" {
+		t.Fatalf("unexpected email flags: %+v", got)
+	}
+	// Verify all HTML templates render cleanly via /api/v1/email/preview.
+	for _, tpl := range []string{"new_user", "console_paired", "daily_digest", "weekly_digest", "error_alert"} {
+		pw := request(t, h, "GET", "/api/v1/email/preview?template="+tpl, nil, cookie, csrf)
+		if pw.Code != 200 || !bytes.Contains(pw.Body.Bytes(), []byte("Playarr")) {
+			t.Fatalf("preview %s failed: %d %s", tpl, pw.Code, pw.Body.String())
+		}
+	}
+	// Verify custom From display name encoding + multipart HTML.
+	fromHdr := formatFromHeader("Playarr Server", "bot@gmail.com")
+	if !strings.HasPrefix(fromHdr, "=?UTF-8?B?") || !strings.HasSuffix(fromHdr, " <bot@gmail.com>") {
+		t.Fatalf("unexpected From header: %q", fromHdr)
+	}
+	raw := buildMIMEMessage(fromHdr, "to@example.com", "Playarr Alertă", "Salut!", "<b>Salut!</b>")
+	if !bytes.Contains(raw, []byte("multipart/alternative")) || !bytes.Contains(raw, []byte("text/html")) {
+		t.Fatalf("expected multipart HTML MIME message, got: %s", string(raw))
+	}
+	// Verify client error report endpoint accepts reports cleanly when users disabled.
+	cw := request(t, h, "POST", "/api/v1/client/error", map[string]string{
+		"device_id": "PS4-ABCD1234", "title": "Download error", "message": "HTTP 502",
+	}, nil, "")
+	if cw.Code != 200 {
+		t.Fatalf("client/error failed: %d %s", cw.Code, cw.Body.String())
 	}
 	disc := request(t, h, "POST", "/api/v1/email/google/disconnect", map[string]any{}, cookie, csrf)
 	if disc.Code != 200 {
@@ -51,9 +74,5 @@ func TestEmailConfigRedactionAndMIME(t *testing.T) {
 	}
 	if ec := a.loadEmailConfig(); ec.GmailRefreshToken != "" {
 		t.Fatal("expected refresh token cleared after disconnect")
-	}
-	raw := buildMIMEMessage("from@gmail.com", "to@example.com", "Playarr Alertă", "Salut!")
-	if !bytes.Contains(raw, []byte("Subject: =?UTF-8?B?")) || !bytes.Contains(raw, []byte("Salut!")) {
-		t.Fatalf("unexpected MIME output: %s", string(raw))
 	}
 }

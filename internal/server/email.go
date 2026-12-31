@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/smtp"
@@ -16,13 +17,16 @@ import (
 	"path/filepath"
 	"ps4server/internal/config"
 	"ps4server/internal/storage"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 type EmailConfig struct {
 	Enabled             bool   `json:"enabled"`
 	Mode                string `json:"mode"` // "gmail_oauth" | "smtp"
+	SenderName          string `json:"sender_name,omitempty"`
 	SenderEmail         string `json:"sender_email,omitempty"`
 	AdminRecipients     string `json:"admin_recipients,omitempty"`
 	GmailRefreshToken   string `json:"gmail_refresh_token,omitempty"`
@@ -33,14 +37,31 @@ type EmailConfig struct {
 	NotifyConsolePaired bool   `json:"notify_console_paired"`
 	NotifySaveBackup    bool   `json:"notify_save_backup"`
 	NotifyNewUser       bool   `json:"notify_new_user"`
+	NotifyErrors        bool   `json:"notify_errors"`
+	NotifyDailyDigest   bool   `json:"notify_daily_digest"`
+	NotifyWeeklyDigest  bool   `json:"notify_weekly_digest"`
+	DigestHourUTC       int    `json:"digest_hour_utc"`
+	LastDailySent       string `json:"last_daily_sent,omitempty"`
+	LastWeeklySent      string `json:"last_weekly_sent,omitempty"`
 }
+
+var (
+	errAlertMu   sync.Mutex
+	errAlertLast = map[string]time.Time{}
+)
 
 func (a *App) emailConfigPath() string {
 	return filepath.Join(a.Config().DataDir, "email.json")
 }
 
 func (a *App) loadEmailConfig() EmailConfig {
-	ec := EmailConfig{Mode: "gmail_oauth", SMTPHost: "smtp.gmail.com", SMTPPort: 587, NotifyConsolePaired: true, NotifySaveBackup: true, NotifyNewUser: true}
+	ec := EmailConfig{
+		Mode: "gmail_oauth", SenderName: "Playarr Server",
+		SMTPHost: "smtp.gmail.com", SMTPPort: 587,
+		NotifyConsolePaired: true, NotifySaveBackup: true, NotifyNewUser: true,
+		NotifyErrors: true, NotifyDailyDigest: false, NotifyWeeklyDigest: false,
+		DigestHourUTC: 20,
+	}
 	if b, err := os.ReadFile(a.emailConfigPath()); err == nil {
 		_ = json.Unmarshal(b, &ec)
 	}
@@ -49,6 +70,9 @@ func (a *App) loadEmailConfig() EmailConfig {
 	}
 	if ec.SMTPPort <= 0 {
 		ec.SMTPPort = 587
+	}
+	if ec.DigestHourUTC < 0 || ec.DigestHourUTC > 23 {
+		ec.DigestHourUTC = 20
 	}
 	return ec
 }
@@ -61,10 +85,21 @@ func (a *App) emailRedirectURL(c config.Config) string {
 	return strings.TrimRight(c.PublicURL, "/") + "/api/v1/email/google/callback"
 }
 
+func formatFromHeader(name, email string) string {
+	name = strings.TrimSpace(name)
+	email = strings.TrimSpace(email)
+	if name == "" {
+		return email
+	}
+	enc := "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(name)) + "?="
+	return fmt.Sprintf("%s <%s>", enc, email)
+}
+
 func redactedEmailConfig(ec EmailConfig, redirectURL string, googleReady bool) map[string]any {
 	return map[string]any{
 		"enabled":               ec.Enabled,
 		"mode":                  ec.Mode,
+		"sender_name":           ec.SenderName,
 		"sender_email":          ec.SenderEmail,
 		"admin_recipients":      ec.AdminRecipients,
 		"gmail_connected":       ec.GmailRefreshToken != "",
@@ -77,6 +112,12 @@ func redactedEmailConfig(ec EmailConfig, redirectURL string, googleReady bool) m
 		"notify_console_paired": ec.NotifyConsolePaired,
 		"notify_save_backup":    ec.NotifySaveBackup,
 		"notify_new_user":       ec.NotifyNewUser,
+		"notify_errors":         ec.NotifyErrors,
+		"notify_daily_digest":   ec.NotifyDailyDigest,
+		"notify_weekly_digest":  ec.NotifyWeeklyDigest,
+		"digest_hour_utc":       ec.DigestHourUTC,
+		"last_daily_sent":       ec.LastDailySent,
+		"last_weekly_sent":      ec.LastWeeklySent,
 	}
 }
 
@@ -95,6 +136,7 @@ func (a *App) emailAPI(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Enabled             bool   `json:"enabled"`
 		Mode                string `json:"mode"`
+		SenderName          string `json:"sender_name"`
 		SenderEmail         string `json:"sender_email"`
 		AdminRecipients     string `json:"admin_recipients"`
 		SMTPHost            string `json:"smtp_host"`
@@ -104,6 +146,10 @@ func (a *App) emailAPI(w http.ResponseWriter, r *http.Request) {
 		NotifyConsolePaired bool   `json:"notify_console_paired"`
 		NotifySaveBackup    bool   `json:"notify_save_backup"`
 		NotifyNewUser       bool   `json:"notify_new_user"`
+		NotifyErrors        bool   `json:"notify_errors"`
+		NotifyDailyDigest   bool   `json:"notify_daily_digest"`
+		NotifyWeeklyDigest  bool   `json:"notify_weekly_digest"`
+		DigestHourUTC       int    `json:"digest_hour_utc"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -115,6 +161,7 @@ func (a *App) emailAPI(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ec.Mode = "gmail_oauth"
 	}
+	ec.SenderName = strings.TrimSpace(b.SenderName)
 	if strings.TrimSpace(b.SenderEmail) != "" || ec.Mode == "smtp" {
 		ec.SenderEmail = strings.TrimSpace(b.SenderEmail)
 	}
@@ -130,6 +177,12 @@ func (a *App) emailAPI(w http.ResponseWriter, r *http.Request) {
 	ec.NotifyConsolePaired = b.NotifyConsolePaired
 	ec.NotifySaveBackup = b.NotifySaveBackup
 	ec.NotifyNewUser = b.NotifyNewUser
+	ec.NotifyErrors = b.NotifyErrors
+	ec.NotifyDailyDigest = b.NotifyDailyDigest
+	ec.NotifyWeeklyDigest = b.NotifyWeeklyDigest
+	if b.DigestHourUTC >= 0 && b.DigestHourUTC <= 23 {
+		ec.DigestHourUTC = b.DigestHourUTC
+	}
 	if err := a.saveEmailConfig(ec); err != nil {
 		fail(w, 500, "failed to save email settings")
 		return
@@ -244,19 +297,33 @@ func (a *App) emailGoogleDisconnect(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]string{"status": "disconnected"})
 }
 
-func buildMIMEMessage(from, to, subject, body string) []byte {
+func buildMIMEMessage(fromHeader, to, subject, textBody, htmlBody string) []byte {
 	subjEnc := "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(subject)) + "?="
 	var msg bytes.Buffer
-	msg.WriteString("From: " + from + "\r\n")
+	msg.WriteString("From: " + fromHeader + "\r\n")
 	msg.WriteString("To: " + to + "\r\n")
 	msg.WriteString("Subject: " + subjEnc + "\r\n")
 	msg.WriteString("MIME-Version: 1.0\r\n")
-	msg.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-	msg.WriteString(body)
+	if strings.TrimSpace(htmlBody) == "" {
+		msg.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
+		msg.WriteString(textBody)
+		return msg.Bytes()
+	}
+	boundary := "playarr_mime_b_9f4e2a"
+	msg.WriteString("Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n")
+	msg.WriteString("--" + boundary + "\r\n")
+	msg.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+	msg.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	msg.WriteString(base64.StdEncoding.EncodeToString([]byte(textBody)) + "\r\n\r\n")
+	msg.WriteString("--" + boundary + "\r\n")
+	msg.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
+	msg.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	msg.WriteString(base64.StdEncoding.EncodeToString([]byte(htmlBody)) + "\r\n\r\n")
+	msg.WriteString("--" + boundary + "--\r\n")
 	return msg.Bytes()
 }
 
-func (a *App) sendEmail(toList, subject, body string) error {
+func (a *App) sendEmailHTML(toList, subject, textBody, htmlBody string) error {
 	c := a.Config()
 	ec := a.loadEmailConfig()
 	if !ec.Enabled {
@@ -272,19 +339,19 @@ func (a *App) sendEmail(toList, subject, body string) error {
 	if len(recipients) == 0 {
 		return errors.New("no valid email recipients configured")
 	}
-	from := ec.SenderEmail
-	if from == "" {
-		from = ec.SMTPUser
+	fromAddr := ec.SenderEmail
+	if fromAddr == "" {
+		fromAddr = ec.SMTPUser
 	}
+	fromHeader := formatFromHeader(ec.SenderName, fromAddr)
 	if ec.Mode == "smtp" {
 		if ec.SMTPHost == "" || ec.SMTPUser == "" || ec.SMTPPassword == "" {
 			return errors.New("SMTP host, user, and app password are required")
 		}
 		auth := smtp.PlainAuth("", ec.SMTPUser, ec.SMTPPassword, ec.SMTPHost)
-		raw := buildMIMEMessage(from, strings.Join(recipients, ", "), subject, body)
-		return smtp.SendMail(fmt.Sprintf("%s:%d", ec.SMTPHost, ec.SMTPPort), auth, from, recipients, raw)
+		raw := buildMIMEMessage(fromHeader, strings.Join(recipients, ", "), subject, textBody, htmlBody)
+		return smtp.SendMail(fmt.Sprintf("%s:%d", ec.SMTPHost, ec.SMTPPort), auth, fromAddr, recipients, raw)
 	}
-	// Gmail REST API via OAuth2 refresh_token
 	if ec.GmailRefreshToken == "" || c.Users.GoogleClientID == "" || c.Users.GoogleClientSecret == "" {
 		return errors.New("Gmail account is not connected via OAuth2")
 	}
@@ -307,7 +374,7 @@ func (a *App) sendEmail(toList, subject, body string) error {
 	if err := json.NewDecoder(io.LimitReader(tr.Body, 1<<20)).Decode(&tok); err != nil || tok.AccessToken == "" {
 		return fmt.Errorf("gmail token refresh rejected (%s); reconnect Gmail account", tok.Error)
 	}
-	mimeBytes := buildMIMEMessage(from, strings.Join(recipients, ", "), subject, body)
+	mimeBytes := buildMIMEMessage(fromHeader, strings.Join(recipients, ", "), subject, textBody, htmlBody)
 	payload, _ := json.Marshal(map[string]string{
 		"raw": base64.RawURLEncoding.EncodeToString(mimeBytes),
 	})
@@ -326,13 +393,51 @@ func (a *App) sendEmail(toList, subject, body string) error {
 	return nil
 }
 
+func (a *App) buildTemplate(name string, live bool) (subject, textBody, htmlBody string) {
+	switch name {
+	case "new_user":
+		return renderNewUserEmail("Demo Player", "demo@example.com", "Google", 4)
+	case "console_paired":
+		return renderConsolePairedEmail("Living Room PS4", "PS4-A1B2C3D4", "Demo Player", "demo@example.com", 2, 3)
+	case "daily_digest":
+		if live {
+			return renderDigestEmail(false, a.collectEmailStats(1))
+		}
+		return renderDigestEmail(false, sampleEmailStats(false))
+	case "weekly_digest":
+		if live {
+			return renderDigestEmail(true, a.collectEmailStats(7))
+		}
+		return renderDigestEmail(true, sampleEmailStats(true))
+	case "error_alert":
+		return renderErrorAlertEmail("CLIENT ↔ SERVER", "Sample video stream error (HTTP 502)", "yt-dlp timed out while resolving sample trailer.", "goroutine 1 [running]:\nps4server/internal/server.videoPlay()")
+	default:
+		if live {
+			return renderDigestEmail(false, a.collectEmailStats(1))
+		}
+		return renderDigestEmail(false, sampleEmailStats(false))
+	}
+}
+
+func (a *App) emailPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		fail(w, 405, "GET required")
+		return
+	}
+	tpl := strings.TrimSpace(r.URL.Query().Get("template"))
+	live := r.URL.Query().Get("live") == "1"
+	subj, _, htmlBody := a.buildTemplate(tpl, live)
+	jsonOut(w, 200, map[string]string{"template": tpl, "subject": subj, "html": htmlBody})
+}
+
 func (a *App) emailTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		fail(w, 405, "POST required")
 		return
 	}
 	var b struct {
-		To string `json:"to"`
+		To       string `json:"to"`
+		Template string `json:"template"`
 	}
 	_ = decode(w, r, &b)
 	ec := a.loadEmailConfig()
@@ -343,35 +448,242 @@ func (a *App) emailTest(w http.ResponseWriter, r *http.Request) {
 	if to == "" {
 		to = ec.SenderEmail
 	}
-	if err := a.sendEmail(to, "Playarr Test Notification", fmt.Sprintf("Hello from Playarr v%s!\n\nEmail notifications are working correctly via %s.", Version, ec.Mode)); err != nil {
+	subj, txt, htmlBody := a.buildTemplate(strings.TrimSpace(b.Template), false)
+	if b.Template == "" || b.Template == "test" {
+		subj = "Playarr Test Notification"
+		txt = fmt.Sprintf("Hello from Playarr v%s!\n\nEmail notifications are working correctly via %s.", Version, ec.Mode)
+		htmlBody = emailShell("Test Notification", "Your Playarr email channel is configured and working",
+			fmt.Sprintf(`<p style="font-size:14px;color:#e2e8f0;line-height:1.6;">Hello from <strong>%s</strong>!<br><br>Emails are actively sending via <strong>%s</strong> from <code>%s</code>.</p>`,
+				html.EscapeString(ec.SenderName), html.EscapeString(ec.Mode), html.EscapeString(ec.SenderEmail)))
+	}
+	if err := a.sendEmailHTML(to, subj, txt, htmlBody); err != nil {
 		fail(w, 502, err.Error())
 		return
 	}
-	jsonOut(w, 200, map[string]string{"status": "sent", "to": to})
+	jsonOut(w, 200, map[string]string{"status": "sent", "to": to, "template": b.Template})
 }
 
-func (a *App) notifyEmailEvent(event, subject, body string) {
+func (a *App) collectEmailStats(days int) emailStats {
+	c := a.Config()
+	now := time.Now().UTC()
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	st := emailStats{
+		PeriodLabel: fmt.Sprintf("%s → %s UTC", cutoff.Format("2006-01-02"), now.Format("2006-01-02")),
+	}
+	// Catalog counts & recently added packages
+	for _, cat := range a.Engine().Catalogs(c) {
+		for _, rec := range cat.Data {
+			switch rec.Type {
+			case "game":
+				st.TotalGames++
+			case "update":
+				st.TotalUpdates++
+			case "dlc":
+				st.TotalDLC++
+			}
+			if rec.Release != "" {
+				if ts, err := time.Parse("01-02-2006", rec.Release); err == nil && ts.After(cutoff) {
+					st.AddedCount++
+					if len(st.AddedNames) < 12 {
+						st.AddedNames = append(st.AddedNames, rec.Name)
+					}
+				}
+			}
+		}
+	}
+	// Download history
+	dlCounts := map[string]int{}
+	buckets := make([]dayBucket, days)
+	for i := 0; i < days; i++ {
+		d := now.AddDate(0, 0, -(days - 1 - i))
+		buckets[i] = dayBucket{Label: d.Format("Mon")}
+	}
+	var hist []map[string]string
+	if b, err := os.ReadFile(filepath.Join(c.DataDir, "history.json")); err == nil {
+		_ = json.Unmarshal(b, &hist)
+	}
+	for _, item := range hist {
+		ts, err := time.Parse(time.RFC3339, item["time"])
+		if err != nil || ts.Before(cutoff) {
+			continue
+		}
+		st.DownloadsCount++
+		p := filepath.Base(item["path"])
+		dlCounts[p]++
+		ageDays := int(now.Sub(ts).Hours() / 24)
+		idx := days - 1 - ageDays
+		if idx >= 0 && idx < len(buckets) {
+			buckets[idx].Downloads++
+		}
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var top []kv
+	for k, v := range dlCounts {
+		top = append(top, kv{k, v})
+	}
+	sort.Slice(top, func(i, j int) bool { return top[i].v > top[j].v })
+	for i := 0; i < len(top) && i < 8; i++ {
+		st.TopDownloads = append(st.TopDownloads, fmt.Sprintf("%s — %dx", top[i].k, top[i].v))
+	}
+	// Users, Consoles, Saves
+	a.mu.Lock()
+	ust := a.loadUsersStore()
+	for _, e := range a.videoLogs {
+		if ts, err := time.Parse(time.RFC3339, e.Time); err == nil && ts.After(cutoff) {
+			st.VideoRequests++
+			if e.Status >= 400 || e.Error != "" {
+				st.ErrorCount++
+				if len(st.RecentErrors) < 8 {
+					st.RecentErrors = append(st.RecentErrors, fmt.Sprintf("[VIDEO %d] %s: %s", e.Status, e.VideoID, e.Error))
+				}
+				ageDays := int(now.Sub(ts).Hours() / 24)
+				idx := days - 1 - ageDays
+				if idx >= 0 && idx < len(buckets) {
+					buckets[idx].Errors++
+				}
+			}
+		}
+	}
+	for _, e := range a.apiLogs {
+		if ts, err := time.Parse(time.RFC3339, e.Time); err == nil && ts.After(cutoff) && e.Status >= 500 {
+			st.ErrorCount++
+			if len(st.RecentErrors) < 8 {
+				st.RecentErrors = append(st.RecentErrors, fmt.Sprintf("[API %d] %s %s", e.Status, e.Method, e.Path))
+			}
+		}
+	}
+	a.mu.Unlock()
+	st.TotalUsers = len(ust.Users) + 1
+	st.TotalConsoles = len(ust.Devices)
+	for _, u := range ust.Users {
+		if ts, err := time.Parse(time.RFC3339, u.CreatedAt); err == nil && ts.After(cutoff) {
+			st.NewUsers++
+		}
+	}
+	for _, sv := range ust.Saves {
+		if ts, err := time.Parse(time.RFC3339, sv.UploadedAt); err == nil && ts.After(cutoff) {
+			st.SaveBackups++
+		}
+	}
+	st.DailySeries = buckets
+	return st
+}
+
+func (a *App) emailSchedulerTick(now time.Time) {
+	utc := now.UTC()
+	ec := a.loadEmailConfig()
+	if !ec.Enabled || ec.AdminRecipients == "" || utc.Hour() < ec.DigestHourUTC {
+		return
+	}
+	dayKey := utc.Format("2006-01-02")
+	if ec.NotifyDailyDigest && ec.LastDailySent != dayKey {
+		ec.LastDailySent = dayKey
+		_ = a.saveEmailConfig(ec)
+		go func() {
+			subj, txt, htmlBody := renderDigestEmail(false, a.collectEmailStats(1))
+			if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+				a.Engine().Log("Daily digest email failed: " + err.Error())
+			}
+		}()
+	}
+	if ec.NotifyWeeklyDigest && utc.Weekday() == time.Saturday && ec.LastWeeklySent != dayKey {
+		ec.LastWeeklySent = dayKey
+		_ = a.saveEmailConfig(ec)
+		go func() {
+			subj, txt, htmlBody := renderDigestEmail(true, a.collectEmailStats(7))
+			if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+				a.Engine().Log("Weekly digest email failed: " + err.Error())
+			}
+		}()
+	}
+}
+
+func (a *App) notifyErrorAlert(source, title, detail, stack string) {
 	go func() {
 		ec := a.loadEmailConfig()
-		if !ec.Enabled || ec.AdminRecipients == "" {
+		if !ec.Enabled || !ec.NotifyErrors || ec.AdminRecipients == "" {
 			return
 		}
-		switch event {
-		case "console_paired":
-			if !ec.NotifyConsolePaired {
-				return
-			}
-		case "save_backup":
-			if !ec.NotifySaveBackup {
-				return
-			}
-		case "new_user":
-			if !ec.NotifyNewUser {
-				return
-			}
+		key := source + "|" + title
+		errAlertMu.Lock()
+		if last, ok := errAlertLast[key]; ok && time.Since(last) < 5*time.Minute {
+			errAlertMu.Unlock()
+			return
 		}
-		if err := a.sendEmail(ec.AdminRecipients, subject, body); err != nil {
-			a.Engine().Log("Email notification failed (" + event + "): " + err.Error())
+		errAlertLast[key] = time.Now()
+		errAlertMu.Unlock()
+		subj, txt, htmlBody := renderErrorAlertEmail(source, title, detail, stack)
+		if err := a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Error alert email failed: " + err.Error())
 		}
 	}()
+}
+
+func (a *App) notifyNewUserEmail(name, email, provider string, totalUsers int) {
+	go func() {
+		ec := a.loadEmailConfig()
+		if !ec.Enabled || !ec.NotifyNewUser {
+			return
+		}
+		subj, txt, htmlBody := renderNewUserEmail(name, email, provider, totalUsers)
+		if ec.AdminRecipients != "" {
+			_ = a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody)
+		}
+		if strings.Contains(email, "@") && !strings.EqualFold(email, ec.AdminRecipients) {
+			_ = a.sendEmailHTML(email, "Welcome to Playarr — "+name, txt, htmlBody)
+		}
+	}()
+}
+
+func (a *App) notifyConsolePairedEmail(deviceName, deviceID, userName, userEmail string, userCount, totalCount int) {
+	go func() {
+		ec := a.loadEmailConfig()
+		if !ec.Enabled || !ec.NotifyConsolePaired {
+			return
+		}
+		subj, txt, htmlBody := renderConsolePairedEmail(deviceName, deviceID, userName, userEmail, userCount, totalCount)
+		if ec.AdminRecipients != "" {
+			_ = a.sendEmailHTML(ec.AdminRecipients, subj, txt, htmlBody)
+		}
+		if strings.Contains(userEmail, "@") && !strings.EqualFold(userEmail, ec.AdminRecipients) {
+			_ = a.sendEmailHTML(userEmail, subj, txt, htmlBody)
+		}
+	}()
+}
+
+func (a *App) clientErrorReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		fail(w, 405, "POST required")
+		return
+	}
+	dev, hasDev := a.authDeviceBearer(r)
+	if a.Config().Users.Enabled && !hasDev {
+		fail(w, 401, "device token required")
+		return
+	}
+	var b struct {
+		DeviceID string `json:"device_id"`
+		Title    string `json:"title"`
+		Message  string `json:"message"`
+		Stack    string `json:"stack"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	src := "CLIENT"
+	if hasDev {
+		src = "CLIENT " + dev.Name
+	} else if b.DeviceID != "" {
+		src = "CLIENT " + b.DeviceID
+	}
+	title := strings.TrimSpace(b.Title)
+	if title == "" {
+		title = "PS4 Client Error"
+	}
+	a.notifyErrorAlert(src, title, b.Message, b.Stack)
+	a.Engine().Log(fmt.Sprintf("[%s] %s: %s", src, title, b.Message))
+	jsonOut(w, 200, map[string]string{"status": "recorded"})
 }

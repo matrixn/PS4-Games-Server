@@ -209,6 +209,7 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 				lastLogPrune = now
 				a.pruneOldLogs(7 * 24 * time.Hour)
 			}
+			a.emailSchedulerTick(now)
 		}
 	}
 }
@@ -489,6 +490,9 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 					a.apiLogs = a.apiLogs[len(a.apiLogs)-500:]
 				}
 				a.mu.Unlock()
+				if sw.status >= 500 && !strings.HasPrefix(p, "/api/v1/email/") {
+					a.notifyErrorAlert("SERVER", fmt.Sprintf("HTTP %d on %s %s", sw.status, r.Method, p), fmt.Sprintf("Client IP: %s · Duration: %dms", ip, entry.DurationMs), "")
+				}
 			}
 		}()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -721,6 +725,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.consoleSync(w, r)
 		return
 	}
+	if route == "client/error" {
+		a.clientErrorReport(w, r)
+		return
+	}
 	if route == "auth/captcha" && r.Method == "GET" {
 		a.newCaptcha(w, r)
 		return
@@ -860,6 +868,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "email/test" && r.Method == "POST" {
 		a.emailTest(w, r)
+		return
+	}
+	if route == "email/preview" && r.Method == "GET" {
+		a.emailPreview(w, r)
 		return
 	}
 	switch route {

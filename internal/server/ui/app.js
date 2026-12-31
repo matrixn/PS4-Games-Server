@@ -1927,25 +1927,50 @@ async function admin(){
    const syncMode=()=>{gBox.hidden=modeSel.value!=='gmail_oauth';sBox.hidden=modeSel.value!=='smtp'};
    modeSel.onchange=syncMode;syncMode();
 
-   const emTo=field(emPanel,'Admin recipient email(s) (comma-separated)',em.admin_recipients||'','text','Receives alerts for paired consoles, save backups, and new users.');
+   const emName=field(emPanel,'Sender display name (e.g. Playarr Server)',em.sender_name||'Playarr Server','text','Appears as: Display Name <your-gmail@gmail.com>');
+   const emTo=field(emPanel,'Admin recipient email(s) (comma-separated)',em.admin_recipients||'','text','Receives alerts for paired consoles, save backups, new users, errors & digests.');
+   const digestHr=field(emPanel,'Digest send hour (UTC, 0–23)',em.digest_hour_utc??20,'number','Daily digest runs once/day; Weekly digest runs every Saturday at this hour.');
    const evRow=el('div',undefined,'row');
    const evPair=field(evRow,'Console paired',Boolean(em.notify_console_paired),'checkbox');
    const evSave=field(evRow,'Save backup uploaded',Boolean(em.notify_save_backup),'checkbox');
    const evUser=field(evRow,'New user registered',Boolean(em.notify_new_user),'checkbox');
-   const emActs=el('div',undefined,'row');
+   const evErr=field(evRow,'System / client errors',Boolean(em.notify_errors),'checkbox');
+   const evDaily=field(evRow,'Daily digest',Boolean(em.notify_daily_digest),'checkbox');
+   const evWeekly=field(evRow,'Weekly digest (Saturday)',Boolean(em.notify_weekly_digest),'checkbox');
+   const tplRow=el('div',undefined,'row');tplRow.style.marginTop='12px';
+   const tplLbl=el('label','Test / Preview template');const tplSel=el('select');
+   for(const [v,lbl] of [['daily_digest','Daily Digest (with charts)'],['weekly_digest','Weekly Digest — Saturday (with 7-day chart)'],['new_user','New User Registered'],['console_paired','Console Activated (with summary)'],['error_alert','System / Client Error Alert'],['test','Simple Test Email']]){
+    const o=el('option',lbl);o.value=v;tplSel.append(o);
+   }
+   tplLbl.append(tplSel);
+   const emActs=el('div',undefined,'row');emActs.style.marginTop='10px';
    emActs.append(
     button('Save Email Settings',async()=>{
-     await api('email','PUT',{enabled:emEn.checked,mode:modeSel.value,sender_email:sUser.value.trim(),admin_recipients:emTo.value.trim(),smtp_host:sHost.value.trim(),smtp_port:Number(sPort.value)||587,smtp_user:sUser.value.trim(),smtp_password:sPass.value,notify_console_paired:evPair.checked,notify_save_backup:evSave.checked,notify_new_user:evUser.checked});
+     await api('email','PUT',{enabled:emEn.checked,mode:modeSel.value,sender_name:emName.value.trim(),sender_email:sUser.value.trim(),admin_recipients:emTo.value.trim(),smtp_host:sHost.value.trim(),smtp_port:Number(sPort.value)||587,smtp_user:sUser.value.trim(),smtp_password:sPass.value,notify_console_paired:evPair.checked,notify_save_backup:evSave.checked,notify_new_user:evUser.checked,notify_errors:evErr.checked,notify_daily_digest:evDaily.checked,notify_weekly_digest:evWeekly.checked,digest_hour_utc:Math.max(0,Math.min(23,Number(digestHr.value)||20))});
      notify('Email notification settings saved.');
     },'primary'),
+    button('Preview Design',async()=>{
+     const prev=await api('email/preview?template='+encodeURIComponent(tplSel.value));
+     const d=el('dialog',undefined,'hero-dialog inspect-dialog');
+     const dh=el('div',undefined,'inspect-head');
+     dh.append(el('h3',prev.subject||'Email Preview'),button('✕',()=>d.close(),'icon-btn'));
+     const frame=document.createElement('iframe');
+     frame.setAttribute('sandbox','');
+     frame.style.width='100%';frame.style.height='680px';frame.style.border='0';frame.style.background='#0a101d';
+     frame.srcdoc=prev.html||'';
+     d.append(dh,frame);
+     d.onclick=e=>{if(e.target===d)d.close()};d.onclose=()=>d.remove();
+     document.body.append(d);d.showModal();
+    }),
     button('Send Test Email',async()=>{
      const to=prompt('Send test email to:',emTo.value.trim()||em.sender_email||'');
      if(to===null)return;
-     const res=await api('email/test','POST',{to:to.trim()});
-     notify(`Test email sent to ${res.to}!`);
+     const res=await api('email/test','POST',{to:to.trim(),template:tplSel.value});
+     notify(`Test email (${tplSel.value}) sent to ${res.to}!`);
     })
    );
-   emPanel.append(gBox,sBox,emTo,evRow,emActs);
+   tplRow.append(tplLbl);
+   emPanel.append(gBox,sBox,emName,emTo,digestHr,evRow,tplRow,emActs);
   }).catch(()=>{});
   content.append(emPanel);
  }
