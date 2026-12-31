@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.38
+
+- Serve cached local `/covers/...` URLs in both `/api/v1/library` and `/feeds/<category>` when valid image files exist on disk (`withLocalCovers`).
+- Add dedicated **Video Cache** view (`/library?view=videos`) with filter/search, Play, Rebuild, and Delete actions backed by `DELETE /api/v1/video-cache?id=<id>` and `POST /api/v1/video-cache/rebuild`.
+- Add Prev / Next Trailer links and game title header inside `/watch/<id>` when sibling videos exist for the same game.
+- Add periodic server-side log pruning (`pruneOldLogs(7*24*time.Hour)` every 6h) for API and video logs.
+- Harden login rate-limiter IP extraction via `clientRemoteIP()` fallback when `net.SplitHostPort` fails.
+- Regenerate `SOURCE_MAP.md`.
+
 ## 0.2.17
 
 - Fix Go formatting (`gofmt`) in `internal/server/server.go` so `make check` passes cleanly in CI.

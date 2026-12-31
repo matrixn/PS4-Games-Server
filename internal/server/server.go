@@ -172,6 +172,7 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 	last := started
 	lastImageCache := started
 	lastVideoCache := started.Add(-57 * time.Minute) // Run initial 1080p pre-cache ~3 min after startup
+	lastLogPrune := started
 	if c := a.Config(); c.Configured && c.Scan.Startup {
 		a.Engine().Start(a.ctx, c, false)
 	}
@@ -198,8 +199,74 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 				lastVideoCache = now
 				go a.cacheVideosTask(a.ctx, c, false)
 			}
+			if now.Sub(lastLogPrune) >= 6*time.Hour {
+				lastLogPrune = now
+				a.pruneOldLogs(7 * 24 * time.Hour)
+			}
 		}
 	}
+}
+
+func (a *App) pruneOldLogs(maxAge time.Duration) {
+	cutoff := time.Now().UTC().Add(-maxAge)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.apiLogs) > 0 {
+		kept := a.apiLogs[:0]
+		for _, e := range a.apiLogs {
+			if ts, err := time.Parse(time.RFC3339, e.Time); err != nil || ts.After(cutoff) {
+				kept = append(kept, e)
+			}
+		}
+		a.apiLogs = kept
+	}
+	if len(a.videoLogs) > 0 {
+		kept := a.videoLogs[:0]
+		for _, e := range a.videoLogs {
+			if ts, err := time.Parse(time.RFC3339, e.Time); err != nil || ts.After(cutoff) {
+				kept = append(kept, e)
+			}
+		}
+		a.videoLogs = kept
+	}
+}
+
+func (a *App) withLocalCovers(c config.Config, cats map[string]scanner.Catalog) map[string]scanner.Catalog {
+	coversDir := c.CoversDir()
+	pub := strings.TrimRight(c.PublicURL, "/")
+	for catKey, cat := range cats {
+		for urlKey, rec := range cat.Data {
+			if rec.TitleID == nil || *rec.TitleID == "" || rec.CoverURL == nil || *rec.CoverURL == "" {
+				continue
+			}
+			if strings.Contains(*rec.CoverURL, "/covers/") {
+				continue
+			}
+			base := filepath.Base(*rec.TitleID)
+			for _, ext := range []string{".png", ".jpg", ".jpeg"} {
+				fileName := base + ext
+				if ps4.ValidImageFile(filepath.Join(coversDir, fileName)) {
+					local := "/covers/" + fileName
+					if pub != "" {
+						local = pub + local
+					}
+					rec.CoverURL = &local
+					cat.Data[urlKey] = rec
+					break
+				}
+			}
+		}
+		cats[catKey] = cat
+	}
+	return cats
+}
+
+func clientRemoteIP(remoteAddr string) string {
+	ip, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil || ip == "" {
+		return strings.TrimSpace(remoteAddr)
+	}
+	return ip
 }
 func (a *App) taskStart(id, phase string, total int, msg string) {
 	a.taskMu.Lock()
@@ -515,8 +582,10 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			category = strings.TrimPrefix(category, "feeds/")
 		}
 		if config.SafeName.MatchString(category) {
-			if cat, ok := a.Engine().Catalogs(a.Config())[category]; ok {
-				jsonOut(w, 200, cat)
+			c := a.Config()
+			cats := a.Engine().Catalogs(c)
+			if _, ok := cats[category]; ok {
+				jsonOut(w, 200, a.withLocalCovers(c, map[string]scanner.Catalog{category: cats[category]})[category])
 				return
 			}
 		}
@@ -603,7 +672,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if route == "library" && r.Method == "GET" {
-		jsonOut(w, 200, a.Engine().Catalogs(a.Config()))
+		c := a.Config()
+		jsonOut(w, 200, a.withLocalCovers(c, a.Engine().Catalogs(c)))
 		return
 	}
 	if route == "setup/open" && r.Method == "POST" {
@@ -861,6 +931,43 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		if r.Method == "DELETE" {
+			id := strings.TrimSpace(r.URL.Query().Get("id"))
+			if !validYouTubeID.MatchString(id) {
+				fail(w, 400, "invalid video ID")
+				return
+			}
+			c := a.Config()
+			_ = os.RemoveAll(videoFolder(c, id))
+			_ = os.Remove(videoLegacyMP4Path(c, id))
+			_ = os.RemoveAll(filepath.Join(videoCacheDir(c), "hls", id))
+			a.reconcileVideoCacheDB(c)
+			jsonOut(w, 200, map[string]any{"deleted": id})
+			return
+		}
+	case "video-cache/rebuild":
+		if r.Method == "POST" {
+			var b struct {
+				ID string `json:"id"`
+			}
+			if !decode(w, r, &b) {
+				return
+			}
+			id := strings.TrimSpace(b.ID)
+			if !validYouTubeID.MatchString(id) {
+				fail(w, 400, "invalid video ID")
+				return
+			}
+			c := a.Config()
+			go func() {
+				_, _, _, err := a.ensureVideoHLS(a.ctx, c, id, true)
+				if err != nil {
+					a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "rebuild", Status: 502, Error: err.Error()})
+				}
+			}()
+			jsonOut(w, 200, map[string]any{"started": true, "id": id})
+			return
+		}
 	case "metadata/overrides":
 		a.overrides(w, r)
 		return
@@ -938,7 +1045,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := clientRemoteIP(r.RemoteAddr)
 	a.mu.Lock()
 	for k, v := range a.attempts {
 		if time.Since(v.Since) > 15*time.Minute {
@@ -2337,6 +2444,54 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 	c := a.Config()
 	_, mp4Cached := videoCacheReady(c, id)
 	_, hlsHasSeg, hlsDone := hlsPlaylistReady(c, id)
+	// Find sibling videos for the same game so Prev / Next links work directly inside /watch/.
+	var prevID, nextID, gameTitle string
+	for _, cat := range a.Engine().Catalogs(c) {
+		for _, rec := range cat.Data {
+			if rec.Type != "game" || rec.IGDB == nil {
+				continue
+			}
+			raw, ok := rec.IGDB["videos"].([]any)
+			if !ok {
+				continue
+			}
+			var ids []string
+			idx := -1
+			for _, v := range raw {
+				m, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				vid, _ := m["video_id"].(string)
+				vid = strings.TrimSpace(vid)
+				if !validYouTubeID.MatchString(vid) {
+					continue
+				}
+				if vid == id {
+					idx = len(ids)
+				}
+				ids = append(ids, vid)
+			}
+			if idx >= 0 {
+				gameTitle = rec.Name
+				if len(ids) > 1 {
+					prevID = ids[(idx-1+len(ids))%len(ids)]
+					nextID = ids[(idx+1)%len(ids)]
+				}
+				break
+			}
+		}
+		if gameTitle != "" {
+			break
+		}
+	}
+	navPrevHTML, navNextHTML := "", ""
+	if prevID != "" {
+		navPrevHTML = fmt.Sprintf(`<a class="btn" href="/watch/%s">⏮ Prev Trailer</a>`, prevID)
+	}
+	if nextID != "" {
+		navNextHTML = fmt.Sprintf(`<a class="btn" href="/watch/%s">Next Trailer ⏭</a>`, nextID)
+	}
 	initialSrc := ""
 	initialMsg := "Starting 1080p HLS stream…"
 	if hlsDone {
@@ -2354,6 +2509,10 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "HEAD" {
 		w.WriteHeader(200)
 		return
+	}
+	brandLabel := "Playarr Player"
+	if gameTitle != "" {
+		brandLabel = strings.ReplaceAll(strings.ReplaceAll(gameTitle, "<", "&lt;"), ">", "&gt;")
 	}
 	html := fmt.Sprintf(`<!doctype html>
 <html lang="en">
@@ -2373,15 +2532,15 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
   video { width: 100%%; height: 100%%; object-fit: contain; background: #000; outline: none; }
   .status { position: absolute; left: 50%%; top: 50%%; transform: translate(-50%%, -50%%); padding: 14px 24px; border-radius: 10px; background: rgba(13,20,34,0.94); border: 1px solid #0070D1; font-size: 16px; display: none; text-align: center; max-width: 85%%; }
   .status.show { display: block; }
-  .controls { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; background: #0d1320; border-top: 1px solid #243044; flex-shrink: 0; }
-  .btn { background: #1a2438; color: #fff; border: 1px solid #30425f; border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .controls { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; background: #0d1320; border-top: 1px solid #243044; flex-shrink: 0; flex-wrap: wrap; }
+  .btn { background: #1a2438; color: #fff; border: 1px solid #30425f; border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }
   .btn:hover, .btn:focus { background: #0070D1; border-color: #38a0ff; outline: none; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="bar">
-    <div class="brand">Playarr Player <span class="qbadge">1080p HLS</span></div>
+    <div class="brand">%s <span class="qbadge">1080p HLS</span></div>
     <div class="hint">Close browser (O) to return to Playarr</div>
   </header>
   <main class="stage">
@@ -2389,11 +2548,13 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
     <div id="st" class="status show">%s</div>
   </main>
   <div class="controls">
+    %s
     <button class="btn" id="b-back" type="button">⏪ -10s</button>
     <button class="btn" id="b-play" type="button">⏯ Play / Pause</button>
     <button class="btn" id="b-fwd" type="button">⏩ +10s</button>
     <button class="btn" id="b-mute" type="button">🔊 Mute</button>
     <button class="btn" id="b-fs" type="button">⛶ Fullscreen</button>
+    %s
   </div>
 </div>
 <script>
@@ -2459,7 +2620,7 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 })();
 </script>
 </body>
-</html>`, initialSrc, initialMsg, id, mp4Cached || hlsDone || hlsHasSeg)
+</html>`, brandLabel, initialSrc, initialMsg, navPrevHTML, navNextHTML, id, mp4Cached || hlsDone || hlsHasSeg)
 	_, _ = w.Write([]byte(html))
 }
 

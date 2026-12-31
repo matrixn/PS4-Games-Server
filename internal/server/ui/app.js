@@ -9,7 +9,7 @@ async function loadLang(){
  translateChrome();
 }
 function translateChrome(){
- const map={games:'nav.games',tags:'nav.tags',feeds:'nav.feeds',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs'};
+ const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs'};
  for(const [nav,key] of Object.entries(map)){
   const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
   if(!a)continue;
@@ -587,12 +587,90 @@ function renderTagsManager(host,all){
  }
  host.append(panel);
 }
+async function renderVideoCache(host){
+ host.replaceChildren();
+ const statsBar=el('div',undefined,'stats-pills');statsBar.style.marginBottom='14px';
+ const tools=el('div',undefined,'sonarr-toolbar');
+ const q=el('input');q.placeholder='Filter by game, video title, or ID…';q.style.flex='2 1 220px';
+ const stSel=el('select');
+ for(const [v,l] of [['','All Statuses'],['ready','HLS Ready'],['mp4_only','MP4 Only'],['missing','Missing']]){
+  const o=el('option',l);o.value=v;stSel.append(o);
+ }
+ const refreshBtn=button('⟳ Refresh',()=>load(),'primary');
+ tools.append(q,stSel,refreshBtn);
+ const wrap=el('div',undefined,'table-wrap');
+ const tbl=el('table',undefined,'sonarr-table');
+ tbl.innerHTML='<thead><tr><th>Game</th><th>Video</th><th>ID</th><th>Format</th><th>Size</th><th>Status</th><th>Actions</th></tr></thead>';
+ const tb=el('tbody');tbl.append(tb);wrap.append(tbl);
+ host.append(statsBar,tools,wrap);
+ let rows=[];
+ function draw(){
+  tb.replaceChildren();
+  const term=q.value.trim().toLowerCase();
+  const sf=stSel.value;
+  const shown=rows.filter(r=>{
+   if(sf&&r.status!==sf)return false;
+   if(term&&!`${r.game||''} ${r.name||''} ${r.id||''}`.toLowerCase().includes(term))return false;
+   return true;
+  });
+  if(!shown.length){
+   const tr=el('tr'),td=el('td','No videos match this filter.','muted');td.colSpan=7;td.style.padding='18px';tr.append(td);tb.append(tr);return;
+  }
+  for(const r of shown){
+   const tr=el('tr');
+   tr.append(el('td',r.game||'—'),el('td',r.name||'Game video'),el('td',r.id,'tags-slug'),el('td',(r.format||'—').toUpperCase()),el('td',formatSize(r.size)));
+   const tdSt=el('td');
+   const bCls=r.status==='ready'?'type-game':r.status==='mp4_only'?'type-update':'type-dlc';
+   tdSt.append(el('span',r.status==='ready'?'HLS Ready':r.status==='mp4_only'?'MP4 Only':'Missing','badge '+bCls));
+   const tdAct=el('td'),acts=el('div',undefined,'table-actions');
+   const playA=el('a','▶ Play','icon-btn');playA.href='/watch/'+encodeURIComponent(r.id);playA.target='_blank';playA.rel='noopener noreferrer';
+   acts.append(playA);
+   acts.append(button('⟳ Rebuild',async()=>{
+    await api('video-cache/rebuild','POST',{id:r.id});
+    notify('Rebuilding HLS for '+r.id+'…');
+   },'icon-btn'));
+   acts.append(button('🗑',async()=>{
+    if(!confirm('Delete cached MP4 & HLS files for '+r.id+'?'))return;
+    await api('video-cache?id='+encodeURIComponent(r.id),'DELETE');
+    notify('Deleted cached video '+r.id);
+    await load();
+   },'icon-btn'));
+   tdAct.append(acts);
+   tr.append(tdSt,tdAct);tb.append(tr);
+  }
+ }
+ async function load(){
+  try{
+   const d=await api('video-cache');
+   rows=Object.values(d.videos||{}).sort((a,b)=>(a.game||'').localeCompare(b.game||'')||(a.name||'').localeCompare(b.name||''));
+   const mp4Only=rows.filter(r=>r.status==='mp4_only').length;
+   statsBar.replaceChildren();
+   for(const [lbl,val] of [
+    ['Total',d.total||0],
+    ['HLS Ready',d.ready||0],
+    ['MP4 Only',mp4Only],
+    ['Missing',Math.max(0,(d.missing||0)-mp4Only)],
+    ['Disk',`${formatSize(d.total_bytes)} / ${formatSize(d.max_bytes)}`]
+   ]){
+    const p=el('span',undefined,'stat-pill');
+    p.append(document.createTextNode(lbl+': '),el('strong',String(val)));
+    statsBar.append(p);
+   }
+   draw();
+  }catch(e){
+   notify('Sign in under Settings to manage Video Cache: '+e.message,true);
+  }
+ }
+ q.addEventListener('input',draw);
+ stSel.addEventListener('change',draw);
+ await load();
+}
 async function library(){
  const params=new URLSearchParams(location.search);
  const initialType=params.get('type')||'';
  const initialView=params.get('view')||'';
- setActiveNav(initialView==='feeds'?'feeds':initialView==='tags'?'tags':'games');
- heading.textContent=initialView==='feeds'?t('nav.feeds','Feeds'):initialView==='tags'?t('tags.title','Tags & Filters'):t('nav.games','Games');
+ setActiveNav(initialView==='feeds'?'feeds':initialView==='tags'?'tags':initialView==='videos'?'videos':'games');
+ heading.textContent=initialView==='feeds'?t('nav.feeds','Feeds'):initialView==='tags'?t('tags.title','Tags & Filters'):initialView==='videos'?t('nav.videos','Video Cache'):t('nav.games','Games');
  document.body.classList.remove('details-open');
  document.body.classList.add('library');let cats=await api('library');feedURLs=await api('feeds');const all=[];let signedIn=false;
  async function checkSession(){try{const response=await fetch('/api/v1/auth/session');if(!response.ok){signedIn=false;return}const session=await response.json();signedIn=!session.setup;if(signedIn)csrf=session.csrf}catch{signedIn=false}finally{document.querySelector('#logout').hidden=!signedIn}}
@@ -600,6 +678,7 @@ async function library(){
  function unpack(){all.length=0;for(const [category,cat]of Object.entries(cats))for(const [url,g]of Object.entries(cat.DATA||{}))all.push({...g,category,package_url:url})}unpack();
  const scan=scanProgress();scan.box.hidden=true;content.append(scan.box);
 
+ if(initialView==='videos'){await renderVideoCache(content);return;}
  if(initialView==='tags'){renderTagsManager(content,all);return;}
  const feeds=feedList(cats);
  if(initialView==='feeds'){
