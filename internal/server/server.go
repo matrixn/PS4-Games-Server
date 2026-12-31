@@ -809,8 +809,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true, "status": rescanStatus},
 				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false, "status": a.taskSnapshot("cache-missing")},
 				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true, "status": a.taskSnapshot("cache-force")},
-				{"id": "cache-videos", "name": "Verify & Cache Missing Videos (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false, "status": a.taskSnapshot("cache-videos")},
-				{"id": "cache-videos-force", "name": "Force Rebuild All Videos (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true, "status": a.taskSnapshot("cache-videos-force")},
+				{"id": "migrate-videos", "name": "Migrate MP4s & Build HLS (One-Time)", "interval": "One-time", "endpoint": "tasks/migrate-videos", "force": false, "status": a.taskSnapshot("migrate-videos")},
+				{"id": "cache-videos", "name": "Verify & Build Missing HLS (1080p)", "interval": "Every 1 hour / After startup", "endpoint": "tasks/cache-videos", "force": false, "status": a.taskSnapshot("cache-videos")},
+				{"id": "cache-videos-force", "name": "Force Rebuild All HLS (1080p)", "interval": "Manual", "endpoint": "tasks/cache-videos", "force": true, "status": a.taskSnapshot("cache-videos-force")},
 			})
 			return
 		}
@@ -824,6 +825,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			}
 			go a.cacheArtworkTask(a.ctx, a.Config(), b.Force)
 			jsonOut(w, 200, map[string]any{"started": true, "force": b.Force})
+			return
+		}
+	case "tasks/migrate-videos":
+		if r.Method == "POST" {
+			go a.migrateAndBuildHLSTask(a.ctx, a.Config())
+			jsonOut(w, 200, map[string]any{"started": true})
 			return
 		}
 	case "tasks/cache-videos":
@@ -1582,34 +1589,39 @@ func (a *App) reconcileVideoCacheDB(c config.Config) (map[string]videoCacheRecor
 			rec.CachedAt = prev.CachedAt
 		}
 		rec.VerifiedAt = now
-		if p, ok := videoCacheReady(c, id); ok {
-			if fi, err := os.Stat(p); err == nil {
-				rec.File = id + ".mp4"
-				rec.Format = "mp4"
-				rec.Quality = "1080p"
-				rec.Size = fi.Size()
-				rec.Status = "ready"
-				if rec.CachedAt == "" {
-					rec.CachedAt = fi.ModTime().UTC().Format(time.RFC3339)
-				}
-				totalBytes += fi.Size()
-				ready++
-				updated[id] = rec
-				continue
+		mp4Path, hasMP4 := videoCacheReady(c, id)
+		var mp4Size int64
+		if hasMP4 {
+			if fi, err := os.Stat(mp4Path); err == nil {
+				mp4Size = fi.Size()
 			}
 		}
 		if _, _, hlsDone := hlsPlaylistReady(c, id); hlsDone {
-			sz := hlsDirTotalBytes(hlsVideoDir(c, id))
-			rec.File = "hls/" + id + "/index.m3u8"
+			hlsSz := hlsDirTotalBytes(hlsVideoDir(c, id))
+			if hlsSz == 0 {
+				hlsSz = hlsDirTotalBytes(filepath.Join(videoCacheDir(c), "hls", id))
+			}
+			rec.File = id + "/hls/index.m3u8"
 			rec.Format = "hls"
 			rec.Quality = "1080p"
-			rec.Size = sz
+			rec.Size = hlsSz + mp4Size
 			rec.Status = "ready"
 			if rec.CachedAt == "" {
 				rec.CachedAt = now
 			}
-			totalBytes += sz
+			totalBytes += rec.Size
 			ready++
+			updated[id] = rec
+			continue
+		}
+		if hasMP4 {
+			rec.File = id + "/mp4/" + id + ".mp4"
+			rec.Format = "mp4"
+			rec.Quality = "1080p"
+			rec.Size = mp4Size
+			rec.Status = "mp4_only"
+			totalBytes += mp4Size
+			missing++
 			updated[id] = rec
 			continue
 		}
@@ -1633,28 +1645,46 @@ func (a *App) recordVideoCacheEntry(c config.Config, id string, size int64, qual
 	if rec.URL == "" {
 		rec.URL = "https://www.youtube.com/watch?v=" + id
 	}
-	rec.File = id + ".mp4"
-	rec.Format = "mp4"
+	if _, _, hlsDone := hlsPlaylistReady(c, id); hlsDone {
+		rec.File = id + "/hls/index.m3u8"
+		rec.Format = "hls"
+		rec.Status = "ready"
+	} else {
+		rec.File = id + "/mp4/" + id + ".mp4"
+		rec.Format = "mp4"
+		rec.Status = "mp4_only"
+	}
 	rec.Quality = quality
 	rec.Size = size
-	rec.Status = "ready"
 	rec.CachedAt = now
 	rec.VerifiedAt = now
 	idx[id] = rec
 	writeVideoCacheIndex(c, idx)
 }
 
+func videoFolder(c config.Config, id string) string {
+	return filepath.Join(videoCacheDir(c), id)
+}
+
+func videoMP4Dir(c config.Config, id string) string {
+	return filepath.Join(videoFolder(c, id), "mp4")
+}
+
 func videoCachePath(c config.Config, id string) string {
+	return filepath.Join(videoMP4Dir(c, id), id+".mp4")
+}
+
+func videoLegacyMP4Path(c config.Config, id string) string {
 	return filepath.Join(videoCacheDir(c), id+".mp4")
 }
 
 func videoCacheReady(c config.Config, id string) (string, bool) {
-	p := videoCachePath(c, id)
-	fi, err := os.Stat(p)
-	if err != nil || fi.Size() < 64*1024 {
-		return "", false
+	for _, p := range []string{videoCachePath(c, id), videoLegacyMP4Path(c, id)} {
+		if fi, err := os.Stat(p); err == nil && fi.Size() >= 64*1024 {
+			return p, true
+		}
 	}
-	return p, true
+	return "", false
 }
 
 func videoCacheMaxBytes() int64 {
@@ -1667,19 +1697,16 @@ func videoCacheMaxBytes() int64 {
 }
 
 func videoCacheTotalBytes(dir string) int64 {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
 	var total int64
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mp4") {
-			continue
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
 		}
-		if fi, err := e.Info(); err == nil {
+		if fi, err := d.Info(); err == nil {
 			total += fi.Size()
 		}
-	}
+		return nil
+	})
 	return total
 }
 
@@ -1700,10 +1727,11 @@ func (a *App) ensureCachedVideo1080p(ctx context.Context, c config.Config, id st
 	if err != nil {
 		return "", false, fmt.Errorf("ffmpeg is not available on this server")
 	}
-	dir := videoCacheDir(c)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	mp4Dir := videoMP4Dir(c, id)
+	if err := os.MkdirAll(mp4Dir, 0700); err != nil {
 		return "", false, err
 	}
+	dir := mp4Dir
 	// Prevent duplicate concurrent downloads of the same video ID.
 	a.videoMu.Lock()
 	if a.videoBusy == nil {
@@ -1822,6 +1850,194 @@ func (a *App) collectLibraryVideoIDs(c config.Config) []string {
 	return append(firstPass, rest...)
 }
 
+func (a *App) buildHLSFromLocalMP4(ctx context.Context, c config.Config, id string, mp4Path string, force bool) (string, error) {
+	if !force {
+		if p, _, done := hlsPlaylistReady(c, id); done {
+			return p, nil
+		}
+	}
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return "", fmt.Errorf("ffmpeg is not available on this server")
+	}
+	hlsDir := hlsVideoDir(c, id)
+	_ = os.RemoveAll(hlsDir)
+	if err := os.MkdirAll(hlsDir, 0700); err != nil {
+		return "", err
+	}
+	playlist := filepath.Join(hlsDir, "index.m3u8")
+	segPattern := filepath.Join(hlsDir, "seg%03d.ts")
+	cmdCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, ffmpegBin,
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-i", mp4Path,
+		"-c", "copy",
+		"-bsf:v", "h264_mp4toannexb",
+		"-f", "hls",
+		"-hls_time", "3",
+		"-hls_list_size", "0",
+		"-hls_flags", "independent_segments",
+		"-hls_segment_filename", segPattern,
+		playlist,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		_ = os.RemoveAll(hlsDir)
+		msg := strings.TrimSpace(string(out))
+		if len(msg) > 240 {
+			msg = msg[:240]
+		}
+		return "", fmt.Errorf("HLS remux failed: %s", msg)
+	}
+	if _, _, done := hlsPlaylistReady(c, id); !done {
+		return "", fmt.Errorf("HLS playlist incomplete after remux")
+	}
+	var totalSz int64
+	if fi, err := os.Stat(mp4Path); err == nil {
+		totalSz += fi.Size()
+	}
+	totalSz += hlsDirTotalBytes(hlsDir)
+	a.recordVideoCacheEntry(c, id, totalSz, "1080p")
+	return playlist, nil
+}
+
+func (a *App) ensureVideoHLS(ctx context.Context, c config.Config, id string, force bool) (string, bool, string, error) {
+	if !force {
+		if p, _, done := hlsPlaylistReady(c, id); done {
+			return p, true, "skipped", nil
+		}
+	}
+	mp4Path, hasMP4 := videoCacheReady(c, id)
+	action := "from_local_mp4"
+	if force || !hasMP4 {
+		var err error
+		mp4Path, _, err = a.ensureCachedVideo1080p(ctx, c, id, force)
+		if err != nil {
+			return "", false, "", err
+		}
+		action = "downloaded_and_converted"
+	}
+	playlist, err := a.buildHLSFromLocalMP4(ctx, c, id, mp4Path, force)
+	if err != nil {
+		return "", false, "", err
+	}
+	return playlist, false, action, nil
+}
+
+func (a *App) migrateAndBuildHLSTask(ctx context.Context, c config.Config) {
+	const taskID = "migrate-videos"
+	a.videoMu.Lock()
+	if a.videoTask {
+		a.videoMu.Unlock()
+		return
+	}
+	a.videoTask = true
+	a.videoMu.Unlock()
+	defer func() {
+		a.videoMu.Lock()
+		a.videoTask = false
+		a.videoMu.Unlock()
+	}()
+	baseDir := videoCacheDir(c)
+	_ = os.MkdirAll(baseDir, 0700)
+	entries, _ := os.ReadDir(baseDir)
+	var idsToConvert []string
+	seen := map[string]bool{}
+	movedMP4, movedHLS := 0, 0
+	a.taskStart(taskID, "running", 1, "Scanning legacy flat files in "+baseDir+"...")
+	// Step 1: Move flat <id>.mp4 -> <id>/mp4/<id>.mp4
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mp4") {
+			continue
+		}
+		id := strings.TrimSuffix(e.Name(), ".mp4")
+		if !validYouTubeID.MatchString(id) {
+			continue
+		}
+		src := filepath.Join(baseDir, e.Name())
+		dstDir := videoMP4Dir(c, id)
+		dst := videoCachePath(c, id)
+		if os.MkdirAll(dstDir, 0700) == nil {
+			if _, err := os.Stat(dst); err != nil {
+				if os.Rename(src, dst) == nil {
+					movedMP4++
+				}
+			}
+		}
+		if !seen[id] {
+			seen[id] = true
+			idsToConvert = append(idsToConvert, id)
+		}
+	}
+	// Step 2: Move legacy hls/<id>/* -> <id>/hls/*
+	legacyHLSRoot := filepath.Join(baseDir, "hls")
+	if hlsEntries, err := os.ReadDir(legacyHLSRoot); err == nil {
+		for _, e := range hlsEntries {
+			if !e.IsDir() || !validYouTubeID.MatchString(e.Name()) {
+				continue
+			}
+			id := e.Name()
+			src := filepath.Join(legacyHLSRoot, id)
+			dst := hlsVideoDir(c, id)
+			if os.MkdirAll(videoFolder(c, id), 0700) == nil {
+				if _, err := os.Stat(dst); err != nil {
+					if os.Rename(src, dst) == nil {
+						movedHLS++
+					}
+				}
+			}
+		}
+		_ = os.Remove(legacyHLSRoot)
+	}
+	// Also include any <id>/mp4/<id>.mp4 already in the new structure
+	if entries2, err := os.ReadDir(baseDir); err == nil {
+		for _, e := range entries2 {
+			if !e.IsDir() || !validYouTubeID.MatchString(e.Name()) {
+				continue
+			}
+			id := e.Name()
+			if !seen[id] {
+				if _, ok := videoCacheReady(c, id); ok {
+					seen[id] = true
+					idsToConvert = append(idsToConvert, id)
+				}
+			}
+		}
+	}
+	a.taskUpdate(taskID, 0, len(idsToConvert), fmt.Sprintf("Moved %d MP4s, %d HLS dirs. Building HLS for %d local MP4s...", movedMP4, movedHLS, len(idsToConvert)), fmt.Sprintf("Moved %d MP4s & %d HLS dirs into <id>/{mp4,hls}", movedMP4, movedHLS))
+	converted, skipped, failed := 0, 0, 0
+	for i, id := range idsToConvert {
+		select {
+		case <-ctx.Done():
+			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d converted, %d skipped).", i, len(idsToConvert), converted, skipped), "")
+			return
+		default:
+		}
+		if _, _, done := hlsPlaylistReady(c, id); done {
+			skipped++
+			a.taskUpdate(taskID, i+1, len(idsToConvert), fmt.Sprintf("HLS already ready: %s", id), "")
+			continue
+		}
+		mp4Path, ok := videoCacheReady(c, id)
+		if !ok {
+			skipped++
+			continue
+		}
+		started := time.Now()
+		a.taskUpdate(taskID, i, len(idsToConvert), fmt.Sprintf("Converting local MP4 -> HLS: %s (%d/%d)...", id, i+1, len(idsToConvert)), "")
+		if _, err := a.buildHLSFromLocalMP4(ctx, c, id, mp4Path, false); err != nil {
+			failed++
+			a.taskUpdate(taskID, i+1, len(idsToConvert), fmt.Sprintf("Failed %s", id), fmt.Sprintf("FAIL %s: %s", id, err.Error()))
+		} else {
+			converted++
+			a.taskUpdate(taskID, i+1, len(idsToConvert), fmt.Sprintf("HLS ready: %s", id), fmt.Sprintf("OK HLS %s (%dms)", id, time.Since(started).Milliseconds()))
+		}
+	}
+	a.reconcileVideoCacheDB(c)
+	a.taskFinish(taskID, "complete", fmt.Sprintf("Done: %d MP4s moved, %d HLS moved, %d converted, %d skipped, %d failed.", movedMP4, movedHLS, converted, skipped, failed), "")
+}
+
 func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) (int, int) {
 	taskID := "cache-videos"
 	if force {
@@ -1848,78 +2064,70 @@ func (a *App) cacheVideosTask(ctx context.Context, c config.Config, force bool) 
 	maxBytes := videoCacheMaxBytes()
 	ids := a.collectLibraryVideoIDs(c)
 	idx, readyBefore, missingBefore, usedBefore := a.reconcileVideoCacheDB(c)
-	modeDesc := "Verify & download missing"
+	modeDesc := "Verify & build missing HLS"
 	if force {
-		modeDesc = "FORCE OVERWRITE ALL"
+		modeDesc = "FORCE OVERWRITE ALL HLS"
 	}
-	a.taskStart(taskID, "running", len(ids), fmt.Sprintf("[%s] DB synced: %d ready on disk, %d missing (of %d) · Disk: %d MB / %d MB", modeDesc, readyBefore, missingBefore, len(ids), usedBefore/(1024*1024), maxBytes/(1024*1024)))
+	a.taskStart(taskID, "running", len(ids), fmt.Sprintf("[%s] DB synced: %d HLS ready, %d missing (of %d) · Disk: %d MB / %d MB", modeDesc, readyBefore, missingBefore, len(ids), usedBefore/(1024*1024), maxBytes/(1024*1024)))
 	checked, updated, skipped, failed := 0, 0, 0, 0
 	for _, id := range ids {
 		select {
 		case <-ctx.Done():
-			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d cached, %d skipped).", checked, len(ids), updated, skipped), "")
+			a.taskFinish(taskID, "cancelled", fmt.Sprintf("Cancelled at %d/%d (%d built, %d skipped).", checked, len(ids), updated, skipped), "")
 			return checked, updated
 		default:
 		}
 		checked++
 		if !force {
 			if rec, ok := idx[id]; ok && rec.Status == "ready" {
-				// Double-check file still exists on disk
-				if _, okMP4 := videoCacheReady(c, id); okMP4 {
-					skipped++
-					a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("OK on disk: %s (MP4)", id), "")
-					continue
-				}
 				if _, _, okHLS := hlsPlaylistReady(c, id); okHLS {
 					skipped++
-					a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("OK on disk: %s (HLS)", id), "")
+					a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("HLS OK on disk: %s", id), "")
 					continue
 				}
 			}
 		}
 		used := videoCacheTotalBytes(dir)
 		if !force && used >= maxBytes {
-			a.taskFinish(taskID, "complete", fmt.Sprintf("Stopped at cache cap (%d MB / %d MB). %d cached, %d skipped.", used/(1024*1024), maxBytes/(1024*1024), updated, skipped), "")
+			a.taskFinish(taskID, "complete", fmt.Sprintf("Stopped at cache cap (%d MB / %d MB). %d built, %d skipped.", used/(1024*1024), maxBytes/(1024*1024), updated, skipped), "")
 			return checked, updated
 		}
-		a.taskUpdate(taskID, checked-1, len(ids), fmt.Sprintf("Caching 1080p %s (%d/%d)...", id, checked, len(ids)), fmt.Sprintf("Caching 1080p %s...", id))
+		a.taskUpdate(taskID, checked-1, len(ids), fmt.Sprintf("Building HLS %s (%d/%d)...", id, checked, len(ids)), fmt.Sprintf("Building HLS %s...", id))
 		started := time.Now()
-		dst, _, err := a.ensureCachedVideo1080p(ctx, c, id, force)
+		_, _, action, err := a.ensureVideoHLS(ctx, c, id, force)
 		if err != nil {
 			failed++
 			a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("Failed %s", id), fmt.Sprintf("FAIL %s: %s", id, err.Error()))
 			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 502, DurationMs: time.Since(started).Milliseconds(), Error: err.Error()})
 			continue
 		}
-		var szMB float64
-		if fi, err := os.Stat(dst); err == nil {
-			szMB = float64(fi.Size()) / (1024 * 1024)
-		}
 		updated++
-		a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("Cached %s (%.1f MB)", id, szMB), fmt.Sprintf("OK %s (%.1f MB, %dms)", id, szMB, time.Since(started).Milliseconds()))
-		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 200, Cached: false, DurationMs: time.Since(started).Milliseconds()})
+		szMB := float64(hlsDirTotalBytes(hlsVideoDir(c, id))) / (1024 * 1024)
+		a.taskUpdate(taskID, checked, len(ids), fmt.Sprintf("HLS ready %s (%.1f MB)", id, szMB), fmt.Sprintf("OK %s [%s] (%.1f MB, %dms)", id, action, szMB, time.Since(started).Milliseconds()))
+		a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "task", Status: 200, Cached: action == "from_local_mp4", DurationMs: time.Since(started).Milliseconds()})
 	}
 	usedMB := videoCacheTotalBytes(dir) / (1024 * 1024)
-	a.taskFinish(taskID, "complete", fmt.Sprintf("Done: %d cached, %d skipped, %d failed · Disk: %d MB / %d MB.", updated, skipped, failed, usedMB, maxBytes/(1024*1024)), "")
+	a.taskFinish(taskID, "complete", fmt.Sprintf("Done: %d HLS built, %d skipped, %d failed · Disk: %d MB / %d MB.", updated, skipped, failed, usedMB, maxBytes/(1024*1024)), "")
 	return checked, updated
 }
 
 var validHLSSegment = regexp.MustCompile(`^seg[0-9]{1,6}\.ts$`)
 
 func hlsVideoDir(c config.Config, id string) string {
-	return filepath.Join(videoCacheDir(c), "hls", id)
+	return filepath.Join(videoFolder(c, id), "hls")
 }
 
 func hlsPlaylistReady(c config.Config, id string) (string, bool, bool) {
-	p := filepath.Join(hlsVideoDir(c, id), "index.m3u8")
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return p, false, false
+	for _, dir := range []string{hlsVideoDir(c, id), filepath.Join(videoCacheDir(c), "hls", id)} {
+		p := filepath.Join(dir, "index.m3u8")
+		if data, err := os.ReadFile(p); err == nil {
+			s := string(data)
+			hasSeg := strings.Contains(s, ".ts")
+			done := strings.Contains(s, "#EXT-X-ENDLIST")
+			return p, hasSeg, done
+		}
 	}
-	s := string(data)
-	hasSeg := strings.Contains(s, ".ts")
-	done := strings.Contains(s, "#EXT-X-ENDLIST")
-	return p, hasSeg, done
+	return filepath.Join(hlsVideoDir(c, id), "index.m3u8"), false, false
 }
 
 func (a *App) startHLSSession(c config.Config, id string) {
@@ -1946,6 +2154,18 @@ func (a *App) startHLSSession(c config.Config, id string) {
 			delete(a.hlsActive, id)
 			a.hlsMu.Unlock()
 			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "hls", Status: 502, DurationMs: time.Since(started).Milliseconds(), Error: msg})
+		}
+		// Prefer local source <id>/mp4/<id>.mp4 when already present on disk!
+		if mp4Path, ok := videoCacheReady(c, id); ok {
+			if _, err := a.buildHLSFromLocalMP4(a.ctx, c, id, mp4Path, false); err != nil {
+				setErr(err.Error())
+				return
+			}
+			a.hlsMu.Lock()
+			delete(a.hlsActive, id)
+			a.hlsMu.Unlock()
+			a.addVideoLog(videoLogEntry{Time: time.Now().UTC().Format(time.RFC3339), VideoID: id, IP: "hls", Status: 200, Cached: true, DurationMs: time.Since(started).Milliseconds()})
+			return
 		}
 		ytdlpBin, err := exec.LookPath("yt-dlp")
 		if err != nil {
@@ -2087,6 +2307,9 @@ func (a *App) hlsServe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	segPath := filepath.Join(hlsVideoDir(c, id), file)
+	if _, err := os.Stat(segPath); err != nil {
+		segPath = filepath.Join(videoCacheDir(c), "hls", id, file)
+	}
 	f, err := os.Open(segPath)
 	if err != nil {
 		fail(w, 404, "HLS segment not ready")
@@ -2116,14 +2339,14 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
 	_, hlsHasSeg, hlsDone := hlsPlaylistReady(c, id)
 	initialSrc := ""
 	initialMsg := "Starting 1080p HLS stream…"
-	if mp4Cached {
-		initialSrc = fmt.Sprintf(` src="/video/play/%s.mp4" autoplay`, id)
-		initialMsg = "Starting instant 1080p playback…"
-	} else if hlsDone {
+	if hlsDone {
 		initialSrc = fmt.Sprintf(` src="/hls/%s/index.m3u8" autoplay`, id)
 		initialMsg = "Starting instant 1080p HLS playback…"
 	} else if hlsHasSeg {
 		initialSrc = fmt.Sprintf(` src="/hls/%s/index.m3u8" autoplay`, id)
+	} else if mp4Cached {
+		initialSrc = fmt.Sprintf(` src="/hls/%s/index.m3u8" autoplay`, id)
+		initialMsg = "Converting local MP4 to 1080p HLS…"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
