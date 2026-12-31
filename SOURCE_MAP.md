@@ -3,8 +3,6 @@
 
 See [architecture](docs/architecture.md) for entrypoints, routes, tests and data flows.
 
-- `.codex-attachments/b36c99d4-c940-4043-b23a-75a5a683e80c/5baf0d05-4c40-4460-9533-4bec9ef5e6aa/image-1798599778815.jpg`
-- `.codex-attachments/b36c99d4-c940-4043-b23a-75a5a683e80c/ed7935e3-1b17-414d-af6f-88daa4807ae0/image-1798599449223.jpg`
 - `.dockerignore`
 - `.gitattributes`
 - `.github/workflows/ci.yml`
