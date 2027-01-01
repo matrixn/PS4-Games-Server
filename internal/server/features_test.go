@@ -55,6 +55,11 @@ func TestAnalyticsAliasDownloadsInvitesAndAlerts(t *testing.T) {
 	ad.BytesSent.Add(256 * 1024)
 	finish()
 
+	// Verify /analytics.js static asset is actually served (not 404).
+	if jsw := request(t, h, "GET", "/analytics.js", nil, nil, ""); jsw.Code != 200 || !strings.Contains(jsw.Body.String(), "playarrAnalyticsPage") {
+		t.Fatalf("expected 200 serving /analytics.js, got %d", jsw.Code)
+	}
+
 	// 1. Alias API
 	if w := request(t, h, "PUT", "/api/v1/clients/alias", map[string]string{
 		"ip": "82.77.10.20", "alias": "PS4 Dormitor",

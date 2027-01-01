@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.69
+
+- Serve `/analytics.js` in `internal/server/server.go` asset route whitelist so **System → Analytics** and **System → Downloads** load their dedicated views instead of falling through to **General** settings (regression test added in `features_test.go`).
+
 ## 0.2.68
 
 - Fix `Cannot read properties of null (reading 'length')` error when opening **System → Users** with no invite codes yet (`internal/server/invites.go` now returns `[]` instead of `null`; defensive fallback added in `internal/server/ui/app.js`). Also ensure `analytics` returns `[]` instead of `null` for empty `pins` and `versions`.

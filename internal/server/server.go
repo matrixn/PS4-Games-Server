@@ -616,7 +616,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.asset(w, r, "index.html")
 			return
 		}
-		if p == "/app.js" || p == "/guide.js" || p == "/style.css" || p == "/fallback.svg" || p == "/playarr-icon.png" || p == "/lang/en.json" || p == "/lang/ro.json" {
+		if p == "/app.js" || p == "/guide.js" || p == "/analytics.js" || p == "/style.css" || p == "/fallback.svg" || p == "/playarr-icon.png" || p == "/lang/en.json" || p == "/lang/ro.json" {
 			a.asset(w, r, p[1:])
 			return
 		}
