@@ -91,6 +91,24 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             --build-arg VERSION="$VERSION" "${tags[@]}" .
+      - name: Trigger Watchtower update webhook
+        env:
+          WATCHTOWER_URL: ${{ secrets.WATCHTOWER_URL }}
+          WATCHTOWER_TOKEN: ${{ secrets.WATCHTOWER_TOKEN }}
+        run: |
+          if [[ -z "$WATCHTOWER_URL" || -z "$WATCHTOWER_TOKEN" ]]; then
+            echo "Watchtower secrets not configured; skipping webhook."
+            exit 0
+          fi
+          case "$WATCHTOWER_URL" in
+            https://*) ;;
+            *) echo "WATCHTOWER_URL must use https://"; exit 1 ;;
+          esac
+          curl -fsS -X POST \
+            --retry 2 --retry-delay 5 --max-time 30 \
+            -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
+            "$WATCHTOWER_URL"
+          echo "Watchtower webhook triggered."
   publish:
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     needs: [native, release-builds, container]
