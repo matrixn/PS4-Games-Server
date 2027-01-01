@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.60
+
+- Add persistent **Connected Consoles & IPs** tracking (`internal/server/clients.go`, stored in `<DataDir>/clients.json`, bounded to 2,000 entries with throttled atomic flushes):
+  - Extracts real client IPs from `X-Forwarded-For`, `X-Real-IP`, or `RemoteAddr` (labels `LAN` / `WAN`).
+  - Automatically tracks PS4 app and catalog/download traffic (`/feeds/`, `/pkg/`, `/video/`, `/downloads/playarr-client*`, `/downloads/Playarr.self*`, `/api/v1/console/sync`, `/api/v1/client/*`, `/api/v1/device/*`, and `PS4-Games-Installer` User-Agent).
+  - Enriches IP records with console name, `device_id`, firmware, app version, and linked account email whenever consoles sync, request a pairing code, or report errors.
+- Add admin-only API endpoints `GET /api/v1/clients`, `DELETE /api/v1/clients?ip=<ip>`, and `DELETE /api/v1/clients?all=1`.
+- Add admin-only **System → Clients** tab (`/admin?tab=clients`) with KPI summary cards, filter (`All` / `PS4 App only` / `Paired consoles only`), live search, one-click IP copy, relative timestamps, and entry removal.
+
 ## 0.2.59
 
 - Mirror `Playarr.self` and `Playarr.self.sha256` from GitHub Releases for **Playarr-Loader** hot self-updates (Store-Loader-style 2-stage boot).

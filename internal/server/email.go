@@ -757,6 +757,11 @@ func (a *App) clientErrorReport(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = "PS4 Client Error"
 	}
+	if hasDev {
+		a.recordClientDevice(r, dev.ID, dev.Name, dev.Firmware, dev.AppVersion, "")
+	} else if b.DeviceID != "" {
+		a.recordClientDevice(r, b.DeviceID, "", "", "", "")
+	}
 	a.notifyErrorAlert(src, title, b.Message, b.Stack)
 	a.Engine().Log(fmt.Sprintf("[%s] %s: %s", src, title, b.Message))
 	jsonOut(w, 200, map[string]string{"status": "recorded"})

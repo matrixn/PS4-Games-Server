@@ -1441,7 +1441,7 @@ function applyRoleChrome(session){
  scheduleSessionExpiry(session);
  renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
- for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','audit','logs','users','settings-gear']){
+ for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','audit','clients','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;
  }
@@ -1763,7 +1763,7 @@ function securityFields(parent,c){
 async function admin(){
  const tab=new URLSearchParams(location.search).get('tab')||'status';
  setActiveNav(tab);
- const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',logs:'System Logs',users:'Users & Administrators'};
+ const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',logs:'System Logs',users:'Users & Administrators'};
  heading.textContent=titles[tab]||'Settings';
  let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);applyRoleChrome(session);document.querySelector('#logout').hidden=false;
  if(session.user&&session.user.role&&session.user.role!=='admin'){
@@ -1771,6 +1771,126 @@ async function admin(){
   return;
  }
 
+ if(tab==='clients'){
+  let mode='all',q='';
+  const top=el('div',undefined,'row');top.style.marginBottom='16px';top.style.flexWrap='wrap';top.style.gap='8px';
+  const kpiWrap=el('div',undefined,'stats');kpiWrap.style.marginBottom='16px';
+  const body=el('div');
+  let lastData={summary:{},clients:[],paired_devices:[]};
+
+  const relTime=iso=>{
+   if(!iso)return '—';
+   const ms=Date.now()-Date.parse(iso);
+   if(!Number.isFinite(ms)||ms<0)return iso.slice(0,19).replace('T',' ');
+   const s=Math.floor(ms/1000);
+   if(s<60)return s+'s ago';
+   const m=Math.floor(s/60);if(m<60)return m+'m ago';
+   const h=Math.floor(m/60);if(h<48)return h+'h ago';
+   return Math.floor(h/24)+'d ago';
+  };
+  const copyIP=ip=>button('Copy',async()=>{try{await navigator.clipboard.writeText(ip);notify('Copied IP '+ip)}catch{}},'icon-btn');
+
+  function renderClients(){
+   const s=lastData.summary||{};
+   kpiWrap.replaceChildren();
+   for(const [v,lbl] of [
+    [s.total_ips||0,'unique IPs'],
+    [s.ps4_clients||0,'PS4 app clients'],
+    [s.paired_consoles||0,'paired consoles'],
+    [s.total_requests||0,'total requests']
+   ]){
+    const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',lbl));kpiWrap.append(st);
+   }
+   const needle=q.trim().toLowerCase();
+   const rows=(lastData.clients||[]).filter(c=>{
+    if(mode==='ps4'&&!c.is_ps4_app)return false;
+    if(mode==='paired'&&!c.device_id)return false;
+    if(needle){
+     const hay=[c.ip,c.device_id,c.device_name,c.user_email,c.user_agent,c.last_path,c.app_version,c.firmware].filter(Boolean).join(' ').toLowerCase();
+     if(!hay.includes(needle))return false;
+    }
+    return true;
+   });
+   body.replaceChildren();
+   const panel=el('div',undefined,'panel');
+   panel.append(el('h2',`Connections (${rows.length})`));
+   if(!rows.length){
+    panel.append(el('p','No matching connections recorded yet. Any PS4 app request to /feeds/, /pkg/, /video/, /api/v1/console/sync, or /api/v1/device/* is logged here automatically.','muted'));
+    body.append(panel);return;
+   }
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>IP Address</th><th>Console / Client</th><th>Version / FW</th><th>Account</th><th>Requests</th><th>First Seen</th><th>Last Seen</th><th></th></tr></thead>';
+   const tb=el('tbody');
+   for(const c of rows){
+    const tr=el('tr');
+    const tdIP=el('td');
+    const ipRow=el('div');ipRow.style.display='flex';ipRow.style.alignItems='center';ipRow.style.gap='6px';
+    ipRow.append(el('code',c.ip),el('span',c.lan?'LAN':'WAN','chip'),copyIP(c.ip));
+    tdIP.append(ipRow);
+
+    const tdCon=el('td');
+    if(c.device_id||c.device_name){
+     tdCon.append(el('div',c.device_name||'PS4 Console'),el('small',c.device_id||'','muted'));
+    }else if(c.is_ps4_app){
+     tdCon.append(el('span','PS4 App','chip'));
+     if(c.user_agent){const sm=el('div',c.user_agent,'muted');sm.style.fontSize='11px';sm.style.maxWidth='240px';sm.style.overflow='hidden';sm.style.textOverflow='ellipsis';sm.style.whiteSpace='nowrap';sm.title=c.user_agent;tdCon.append(sm)}
+    }else{
+     const label=c.user_agent||'Client';
+     const dv=el('div',label,'muted');dv.style.maxWidth='240px';dv.style.overflow='hidden';dv.style.textOverflow='ellipsis';dv.style.whiteSpace='nowrap';dv.title=label;
+     tdCon.append(dv);
+    }
+
+    const verParts=[];
+    if(c.app_version)verParts.push(c.app_version);
+    if(c.firmware)verParts.push('FW '+c.firmware);
+    const tdVer=el('td',verParts.length?verParts.join(' · '):'—');
+
+    const tdAcc=el('td',c.user_email||'—');
+
+    const tdReq=el('td');
+    tdReq.append(el('strong',String(c.request_count||0)));
+    if(c.last_path){const lp=el('div',c.last_path,'pkg-path');lp.style.fontSize='11px';lp.style.maxWidth='200px';lp.style.overflow='hidden';lp.style.textOverflow='ellipsis';lp.style.whiteSpace='nowrap';lp.title=c.last_path;tdReq.append(lp)}
+
+    const tdFirst=el('td',relTime(c.first_seen));tdFirst.title=c.first_seen||'';
+    const tdLast=el('td',relTime(c.last_seen));tdLast.title=c.last_seen||'';
+
+    const tdAct=el('td');
+    tdAct.append(button('Remove',async()=>{
+     await api('clients?ip='+encodeURIComponent(c.ip),'DELETE');
+     notify('Removed '+c.ip);
+     await loadClients();
+    },'icon-btn'));
+
+    tr.append(tdIP,tdCon,tdVer,tdAcc,tdReq,tdFirst,tdLast,tdAct);
+    tb.append(tr);
+   }
+   tbl.append(tb);panel.append(tbl);body.append(panel);
+  }
+
+  async function loadClients(){
+   lastData=await api('clients');
+   renderClients();
+  }
+
+  const filterSel=el('select');
+  for(const [v,lbl] of [['all','All connections'],['ps4','PS4 App only'],['paired','Paired consoles only']]){
+   const o=el('option',lbl);o.value=v;filterSel.append(o);
+  }
+  filterSel.onchange=()=>{mode=filterSel.value;renderClients()};
+  const search=el('input');search.type='search';search.placeholder='Filter IP, console ID, email, UA…';search.style.minWidth='240px';
+  search.oninput=()=>{q=search.value;renderClients()};
+  const refreshBtn=button('Refresh',loadClients,'primary');
+  const clearBtn=button('Clear History',async()=>{
+   if(!confirm('Clear all recorded client IP history?'))return;
+   await api('clients?all=1','DELETE');
+   notify('Connection history cleared.');
+   await loadClients();
+  });
+  top.append(filterSel,search,refreshBtn,clearBtn);
+  content.append(top,kpiWrap,body);
+  await loadClients();
+  return;
+ }
  if(tab==='audit'){
   const top=el('div',undefined,'row');top.style.marginBottom='16px';
   const kpiWrap=el('div',undefined,'stats');kpiWrap.style.marginBottom='16px';

@@ -63,6 +63,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/captcha.go`
 - `internal/server/client_release.go`
 - `internal/server/client_release_test.go`
+- `internal/server/clients.go`
+- `internal/server/clients_test.go`
 - `internal/server/email.go`
 - `internal/server/email_templates.go`
 - `internal/server/email_test.go`

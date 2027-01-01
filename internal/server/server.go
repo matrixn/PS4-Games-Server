@@ -115,9 +115,14 @@ type App struct {
 	hlsErr      map[string]string
 	taskMu      sync.Mutex
 	taskStates  map[string]*taskStatus
-	apiLogs     []apiLogEntry
-	videoLogs   []videoLogEntry
-	ctx         context.Context
+	apiLogs         []apiLogEntry
+	videoLogs       []videoLogEntry
+	clientsMu       sync.Mutex
+	clientsLoaded   bool
+	clientsDirty    bool
+	clientsLastSave time.Time
+	clients         map[string]*ClientRecord
+	ctx             context.Context
 	stop        context.CancelFunc
 	dataLock    *storage.Lock
 }
@@ -145,6 +150,7 @@ func New(ctx context.Context, path string, c config.Config) (*App, error) {
 // Close cancels jobs before releasing the data writer lock. Stop HTTP requests first.
 func (a *App) Close() error {
 	a.stop()
+	a.flushClients()
 	engine := a.Engine()
 	engine.Cancel()
 	deadline := time.NewTimer(10 * time.Second)
@@ -472,6 +478,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		w = sw
 		defer func() {
+			a.recordClientHit(r)
 			p := r.URL.Path
 			if p == "/api/v1/logs" || p == "/api/v1/api-logs" || p == "/api/v1/library/status" || p == "/api/v1/status" || p == "/health" {
 				return
@@ -1009,6 +1016,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 	case "audit":
 		a.auditAPI(w, r)
+		return
+	case "clients":
+		a.clientsAPI(w, r)
 		return
 	case "logs":
 		if r.Method == "GET" {
@@ -1646,10 +1656,17 @@ func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	consoleID := payload.ConsoleID
+	userEmail := ""
 	if hasDev {
 		consoleID = dev.ID
 		a.mu.Lock()
 		st := a.loadUsersStore()
+		for _, u := range st.Users {
+			if u.ID == dev.UserID {
+				userEmail = u.Email
+				break
+			}
+		}
 		for i := range st.Devices {
 			if st.Devices[i].ID == dev.ID {
 				if payload.Name != "" {
@@ -1701,6 +1718,7 @@ func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
 		_ = a.saveUsersStore(st)
 		a.mu.Unlock()
 	}
+	a.recordClientDevice(r, consoleID, payload.Name, payload.Firmware, payload.AppVersion, userEmail)
 	record := map[string]any{
 		"console_id": consoleID,
 		"installed":  payload.Installed,

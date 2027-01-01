@@ -646,6 +646,7 @@ func (a *App) deviceCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pub := strings.TrimRight(a.cfg.PublicURL, "/")
+	a.recordClientDevice(r, devID, devName, "", "", "")
 	jsonOut(w, 200, map[string]any{
 		"code":             code,
 		"device_id":        devID,
