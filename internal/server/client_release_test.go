@@ -10,6 +10,7 @@ import (
 	"ps4server/internal/config"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
@@ -106,7 +107,7 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 		BrandedAssetSize: int64(len(sampleBranded)), BrandedLocalFile: "PS4Game_installer-r50.48_branded.pkg",
 		BrandedLocalSize: int64(len(sampleBranded)), SelfAssetName: "Playarr.self",
 		SelfLocalFile: "Playarr.self", SelfLocalSize: int64(len(sampleSelf)), SelfSHA256: sampleSha,
-		CheckedAt: "2027-01-01T00:00:00Z",
+		CheckedAt: time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
 		t.Fatal(err)
 	}

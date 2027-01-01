@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.63
+
+- Fix time-dependent flake in `TestClientReleaseHelpersAndGuideEndpoints` (`internal/server/client_release_test.go`): use `time.Now().UTC().Format(time.RFC3339)` for `CheckedAt` instead of hardcoded `"2027-01-01T00:00:00Z"` so `GET /api/v1/client/release` does not trigger a background GitHub sync writing into `t.TempDir()` during test cleanup.
+
 ## 0.2.62
 
 - Format `App` struct field alignment in `internal/server/server.go` with `gofmt` to pass `make check`.
