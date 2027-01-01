@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.59
+
+- Mirror `Playarr.self` and `Playarr.self.sha256` from GitHub Releases for **Playarr-Loader** hot self-updates (Store-Loader-style 2-stage boot).
+- Serve `/downloads/Playarr.self` and `/downloads/Playarr.self.sha256` on both main and HTTP download listeners, and expose `self_local_ready`, `self_sha256`, `self_download_url`, and `bgft_self_download_url` in `GET /api/v1/client/release`.
+
 ## 0.2.58
 
 - Clarify the two PKG download button labels on `/guide` across all 6 languages: **Self-Hosted** for the clean PKG and **made specifically for this server** for the branded PKG.

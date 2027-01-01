@@ -82,11 +82,19 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 	}
 	samplePKG := []byte("FAKEPKG-CONTENT-FOR-TEST")
 	sampleBranded := []byte("FAKEBRANDED-CONTENT-FOR-TEST")
+	sampleSelf := []byte("FAKESELF-CONTENT-FOR-TEST")
+	sampleSha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	if err := os.WriteFile(filepath.Join(dir, "PS4Game_installer-r50.48.pkg"), samplePKG, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "PS4Game_installer-r50.48_branded.pkg"), sampleBranded, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Playarr.self"), sampleSelf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if parseShaToken(sampleSha+"  Playarr.self\n") != sampleSha || parseShaToken("short") != "" {
+		t.Fatal("parseShaToken mismatch")
 	}
 	if !isBrandedPKG("PS4Game_installer-r50.48_branded.pkg") || isBrandedPKG("PS4Game_installer-r50.48.pkg") {
 		t.Fatal("isBrandedPKG mismatch")
@@ -96,7 +104,9 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 		AssetSize: int64(len(samplePKG)), LocalFile: "PS4Game_installer-r50.48.pkg",
 		LocalSize: int64(len(samplePKG)), BrandedAssetName: "PS4Game_installer-r50.48_branded.pkg",
 		BrandedAssetSize: int64(len(sampleBranded)), BrandedLocalFile: "PS4Game_installer-r50.48_branded.pkg",
-		BrandedLocalSize: int64(len(sampleBranded)), CheckedAt: "2027-01-01T00:00:00Z",
+		BrandedLocalSize: int64(len(sampleBranded)), SelfAssetName: "Playarr.self",
+		SelfLocalFile: "Playarr.self", SelfLocalSize: int64(len(sampleSelf)), SelfSHA256: sampleSha,
+		CheckedAt: "2027-01-01T00:00:00Z",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +120,7 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 	if rel["tag"] != "r50.48" || rel["local_ready"] != true || rel["local_download_url"] != "/downloads/playarr-client.pkg" ||
 		rel["bgft_download_url"] != "https://playarr.example.com/downloads/playarr-client.pkg" ||
 		rel["branded_local_ready"] != true || rel["branded_download_url"] != "/downloads/playarr-client-branded.pkg" ||
+		rel["self_local_ready"] != true || rel["self_download_url"] != "/downloads/Playarr.self" || rel["self_sha256"] != sampleSha ||
 		rel["server_url"] != "https://playarr.example.com" {
 		t.Fatalf("unexpected release JSON: %+v", rel)
 	}
@@ -125,10 +136,21 @@ func TestClientReleaseHelpersAndGuideEndpoints(t *testing.T) {
 	if bw.Code != 200 || !bytes.Equal(bw.Body.Bytes(), sampleBranded) {
 		t.Fatalf("branded download mismatch: %d %q", bw.Code, bw.Body.String())
 	}
-	// Verify HTTP download-only handler also serves client PKG routes.
+	sw := request(t, h, "GET", "/downloads/Playarr.self", nil, nil, "")
+	if sw.Code != 200 || !bytes.Equal(sw.Body.Bytes(), sampleSelf) {
+		t.Fatalf("self download mismatch: %d %q", sw.Code, sw.Body.String())
+	}
+	cw := request(t, h, "GET", "/downloads/Playarr.self.sha256", nil, nil, "")
+	if cw.Code != 200 || !strings.HasPrefix(cw.Body.String(), sampleSha) {
+		t.Fatalf("self sha256 mismatch: %d %q", cw.Code, cw.Body.String())
+	}
+	// Verify HTTP download-only handler also serves client PKG and Playarr.self routes.
 	dh := a.Handler(true)
 	if dhw := request(t, dh, "GET", "/downloads/playarr-client.pkg", nil, nil, ""); dhw.Code != 200 {
 		t.Fatalf("downloadOnly handler failed for client PKG: %d", dhw.Code)
+	}
+	if dhs := request(t, dh, "GET", "/downloads/Playarr.self", nil, nil, ""); dhs.Code != 200 {
+		t.Fatalf("downloadOnly handler failed for Playarr.self: %d", dhs.Code)
 	}
 
 	// Verify sync tasks appear in /api/v1/tasks for admin

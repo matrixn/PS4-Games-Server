@@ -57,6 +57,13 @@ type clientReleaseState struct {
 	BrandedGitHubURL  string `json:"branded_github_url,omitempty"`
 	BrandedLocalFile  string `json:"branded_local_file,omitempty"`
 	BrandedLocalSize  int64  `json:"branded_local_size,omitempty"`
+	SelfAssetName     string `json:"self_asset_name,omitempty"`
+	SelfAssetSize     int64  `json:"self_asset_size,omitempty"`
+	SelfGitHubURL     string `json:"self_github_url,omitempty"`
+	SelfShaGitHubURL  string `json:"self_sha_github_url,omitempty"`
+	SelfLocalFile     string `json:"self_local_file,omitempty"`
+	SelfLocalSize     int64  `json:"self_local_size,omitempty"`
+	SelfSHA256        string `json:"self_sha256,omitempty"`
 	CheckedAt         string `json:"checked_at,omitempty"`
 	DownloadedAt      string `json:"downloaded_at,omitempty"`
 	LastError         string `json:"last_error,omitempty"`
@@ -133,6 +140,67 @@ func (a *App) localPKGPath(c config.Config, st clientReleaseState) (string, int6
 
 func isBrandedPKG(name string) bool {
 	return strings.HasSuffix(strings.ToLower(name), "_branded.pkg")
+}
+
+func (a *App) localSelfPath(c config.Config, rawFile string) (string, int64, bool) {
+	base := filepath.Base(strings.TrimSpace(rawFile))
+	if base != "Playarr.self" {
+		return "", 0, false
+	}
+	p := filepath.Join(a.clientReleaseDir(c), base)
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() || fi.Size() <= 0 {
+		return "", 0, false
+	}
+	return p, fi.Size(), true
+}
+
+func (a *App) downloadGitHubSmallText(ctx context.Context, rawURL string) (string, error) {
+	httpClient := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 5 || !allowedGitHubURL(req.URL.String()) {
+				return errors.New("blocked redirect")
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Playarr-Server/"+Version)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return strings.TrimSpace(string(b)), err
+}
+
+func parseShaToken(raw string) string {
+	var out strings.Builder
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') {
+			out.WriteByte(ch)
+		} else if ch >= 'A' && ch <= 'F' {
+			out.WriteByte(ch - 'A' + 'a')
+		} else if out.Len() > 0 {
+			break
+		}
+		if out.Len() == 64 {
+			break
+		}
+	}
+	if out.Len() != 64 {
+		return ""
+	}
+	return out.String()
 }
 
 func (a *App) downloadGitHubPKG(ctx context.Context, dir, assetName, assetURL string) (int64, error) {
@@ -250,9 +318,23 @@ func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force 
 	var assetSize int64
 	var bName, bURL string
 	var bSize int64
+	var selfURL, selfShaURL string
+	var selfSize int64
 	for _, as := range rel.Assets {
+		if !allowedGitHubURL(as.BrowserDownloadURL) {
+			continue
+		}
+		base := filepath.Base(strings.TrimSpace(as.Name))
+		if base == "Playarr.self" {
+			selfURL, selfSize = as.BrowserDownloadURL, as.Size
+			continue
+		}
+		if base == "Playarr.self.sha256" {
+			selfShaURL = as.BrowserDownloadURL
+			continue
+		}
 		safe := safePKGName(as.Name)
-		if safe == "" || !allowedGitHubURL(as.BrowserDownloadURL) {
+		if safe == "" {
 			continue
 		}
 		if isBrandedPKG(safe) {
@@ -291,6 +373,12 @@ func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force 
 	}
 	if bName != "" {
 		st.BrandedAssetName, st.BrandedAssetSize, st.BrandedGitHubURL = bName, bSize, bURL
+	}
+	if selfURL != "" {
+		st.SelfAssetName, st.SelfAssetSize, st.SelfGitHubURL = "Playarr.self", selfSize, selfURL
+	}
+	if selfShaURL != "" {
+		st.SelfShaGitHubURL = selfShaURL
 	}
 
 	dir := a.clientReleaseDir(c)
@@ -332,6 +420,21 @@ func (a *App) syncClientReleaseTask(ctx context.Context, c config.Config, force 
 			downloaded++
 		}
 	}
+	if selfURL != "" && selfShaURL != "" {
+		if shaText, err := a.downloadGitHubSmallText(ctx, selfShaURL); err == nil {
+			if remoteSha := parseShaToken(shaText); remoteSha != "" {
+				_, curSSize, curSReady := a.localSelfPath(c, st.SelfLocalFile)
+				if force || !curSReady || st.SelfSHA256 != remoteSha || (selfSize > 0 && curSSize != selfSize) {
+					a.taskUpdate(taskID, 1, 2, "Downloading Playarr.self...", "Downloading Playarr.self for loader auto-update")
+					if n, err := a.downloadGitHubPKG(ctx, dir, "Playarr.self", selfURL); err == nil {
+						st.SelfLocalFile, st.SelfLocalSize, st.SelfSHA256 = "Playarr.self", n, remoteSha
+						_ = os.WriteFile(filepath.Join(dir, "Playarr.self.sha256"), []byte(remoteSha+"  Playarr.self\n"), 0o644)
+						downloaded++
+					}
+				}
+			}
+		}
+	}
 	// Remove older mirrored PKG files so disk stays clean.
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, ent := range entries {
@@ -370,6 +473,10 @@ func (a *App) clientReleaseAPI(w http.ResponseWriter, r *http.Request) {
 	st := a.loadClientReleaseState(c)
 	_, size, ready := a.localPKGPath(c, st)
 	_, bSize, bReady := a.localPKGFilePath(c, st.BrandedLocalFile)
+	_, sSize, sReady := a.localSelfPath(c, st.SelfLocalFile)
+	if sReady && st.SelfSHA256 == "" {
+		sReady = false
+	}
 	if st.CheckedAt == "" {
 		go a.syncClientReleaseTask(a.ctx, c, false)
 	} else if ts, err := time.Parse(time.RFC3339, st.CheckedAt); err == nil && time.Since(ts) > 6*time.Hour {
@@ -388,6 +495,13 @@ func (a *App) clientReleaseAPI(w http.ResponseWriter, r *http.Request) {
 		bLocalURL = "/downloads/playarr-client-branded.pkg"
 		if dlBase != "" {
 			bBgftURL = dlBase + bLocalURL
+		}
+	}
+	sLocalURL, sBgftURL := "", ""
+	if sReady {
+		sLocalURL = "/downloads/Playarr.self"
+		if dlBase != "" {
+			sBgftURL = dlBase + sLocalURL
 		}
 	}
 	jsonOut(w, 200, map[string]any{
@@ -413,6 +527,11 @@ func (a *App) clientReleaseAPI(w http.ResponseWriter, r *http.Request) {
 		"branded_local_size":        bSize,
 		"branded_download_url":      bLocalURL,
 		"bgft_branded_download_url": bBgftURL,
+		"self_local_ready":          sReady,
+		"self_local_size":           sSize,
+		"self_sha256":               st.SelfSHA256,
+		"self_download_url":         sLocalURL,
+		"bgft_self_download_url":    sBgftURL,
 		"checked_at":                st.CheckedAt,
 		"downloaded_at":             st.DownloadedAt,
 		"last_error":                st.LastError,
@@ -427,9 +546,29 @@ func (a *App) clientReleaseDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 405, "GET or HEAD required")
 		return
 	}
-	branded := r.URL.Path == "/downloads/playarr-client-branded.pkg"
 	c := a.Config()
 	st := a.loadClientReleaseState(c)
+	if r.URL.Path == "/downloads/Playarr.self" {
+		p, _, ready := a.localSelfPath(c, st.SelfLocalFile)
+		if !ready {
+			fail(w, 404, "Playarr.self is not cached on this server yet.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="Playarr.self"`)
+		serveFile(w, r, filepath.Dir(p), "Playarr.self")
+		return
+	}
+	if r.URL.Path == "/downloads/Playarr.self.sha256" {
+		if st.SelfSHA256 == "" {
+			fail(w, 404, "Playarr.self checksum not cached yet.")
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(st.SelfSHA256 + "  Playarr.self\n"))
+		return
+	}
+	branded := r.URL.Path == "/downloads/playarr-client-branded.pkg"
 	target := st.LocalFile
 	if branded {
 		target = st.BrandedLocalFile

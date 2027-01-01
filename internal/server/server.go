@@ -559,7 +559,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.download(w, r)
 			return
 		}
-		if p == "/downloads/playarr-client.pkg" || p == "/downloads/playarr-client-branded.pkg" {
+		if p == "/downloads/playarr-client.pkg" || p == "/downloads/playarr-client-branded.pkg" || p == "/downloads/Playarr.self" || p == "/downloads/Playarr.self.sha256" {
 			a.clientReleaseDownload(w, r)
 			return
 		}
