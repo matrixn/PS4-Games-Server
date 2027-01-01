@@ -1795,12 +1795,155 @@ async function admin(){
    if(mb>=1)return mb.toFixed(1)+' MB/s';
    return (bps/1024).toFixed(0)+' KB/s';
   };
-  const ccFlag=cc=>{
+  const regionNames=typeof Intl!=='undefined'&&Intl.DisplayNames?new Intl.DisplayNames(['en'],{type:'region'}):null;
+  const countryName=cc=>{
    if(!cc||cc.length!==2)return '';
    const u=cc.toUpperCase();
-   return String.fromCodePoint(127397+u.charCodeAt(0),127397+u.charCodeAt(1))+' '+u;
+   try{return regionNames?regionNames.of(u)||u:u}catch{return u}
+  };
+  const flagBadge=cc=>{
+   if(!cc||cc.length!==2)return null;
+   const u=cc.toUpperCase(),l=cc.toLowerCase();
+   const name=countryName(u);
+   const img=document.createElement('img');
+   img.src=`https://flagcdn.com/w20/${l}.png`;
+   img.srcset=`https://flagcdn.com/w40/${l}.png 2x`;
+   img.alt=u;
+   img.width=20;
+   img.height=15;
+   img.loading='lazy';
+   img.className='flag-img';
+   img.title=`${name} (${u})`;
+   img.onerror=()=>{
+    const fb=el('span',u,'chip');
+    fb.title=`${name} (${u})`;
+    img.replaceWith(fb);
+   };
+   return img;
+  };
+  const svgIcon=(pathHTML,title,cls='client-type-icon')=>{
+   const sp=document.createElement('span');
+   sp.className=cls;
+   sp.title=title;
+   sp.setAttribute('aria-label',title);
+   sp.innerHTML=`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${pathHTML}</svg>`;
+   return sp;
+  };
+  const clientTypeIcon=c=>{
+   const ua=(c.user_agent||'').toLowerCase();
+   if(c.is_ps4_app||ua.includes('playarr')||ua.includes('ps4-games-installer')||ua.includes('playstation 4')){
+    return svgIcon('<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/>','PS4 Console App','client-type-icon ps4');
+   }
+   if(ua.includes('curl/')||ua.includes('wget/')||ua.includes('python')||ua.includes('go-http')){
+    return svgIcon('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>','CLI / Downloader','client-type-icon cli');
+   }
+   if(ua.includes('mozilla')||ua.includes('chrome')||ua.includes('safari')||ua.includes('firefox')||ua.includes('edg/')){
+    return svgIcon('<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>','Web Browser','client-type-icon web');
+   }
+   return svgIcon('<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>','Other Client','client-type-icon other');
+  };
+  const roleBadge=(role,provider)=>{
+   const wrap=document.createElement('span');wrap.className='role-badges';
+   const r=(role||'').toLowerCase(),p=(provider||'').toLowerCase();
+   if(r==='admin'){
+    const b=el('span',undefined,'chip chip-icon chip-admin');
+    b.append(svgIcon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>','Administrator','inline-ico'),document.createTextNode('Admin'));
+    wrap.append(b);
+   }else if(r){
+    const b=el('span',undefined,'chip chip-icon');
+    b.append(svgIcon('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',r,'inline-ico'),document.createTextNode(r.charAt(0).toUpperCase()+r.slice(1)));
+    wrap.append(b);
+   }
+   if(p&&p!==r){
+    const label=p==='google'?'Google':p==='local'?'Local':p.charAt(0).toUpperCase()+p.slice(1);
+    const b=el('span',undefined,'chip chip-icon');
+    const path=p==='google'?'<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>':'<rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>';
+    b.append(svgIcon(path,label+' auth','inline-ico'),document.createTextNode(label));
+    wrap.append(b);
+   }
+   return wrap;
   };
   const copyIP=ip=>button('Copy',async()=>{try{await navigator.clipboard.writeText(ip);notify('Copied IP '+ip)}catch{}},'icon-btn');
+  const confirmRemoveIP=ip=>new Promise(resolve=>{
+   const d=el('dialog',undefined,'hero-dialog confirm-dialog');
+   const box=el('div',undefined,'confirm-box');
+   const h=el('div',undefined,'inspect-head');
+   h.append(el('h3','Confirm Removal'),button('✕',()=>{d.close();resolve(false)},'icon-btn'));
+   const msg=el('p',`Are you sure you want to remove IP ${ip} from connection history?`);
+   msg.style.margin='12px 0 18px';
+   const acts=el('div',undefined,'row');acts.style.justifyContent='flex-end';acts.style.gap='8px';
+   const noBtn=button('No',()=>{d.close();resolve(false)});
+   const yesBtn=button('Yes, Remove',()=>{d.close();resolve(true)},'danger-btn');
+   acts.append(noBtn,yesBtn);
+   box.append(h,msg,acts);
+   d.append(box);
+   d.onclick=e=>{if(e.target===d){d.close();resolve(false)}};
+   d.oncancel=()=>{resolve(false)};
+   d.onclose=()=>d.remove();
+   document.body.append(d);d.showModal();
+  });
+  const openIPDetails=c=>{
+   const d=el('dialog',undefined,'hero-dialog inspect-dialog');
+   const head=el('div',undefined,'inspect-head');
+   const titleWrap=el('div');titleWrap.style.display='flex';titleWrap.style.alignItems='center';titleWrap.style.gap='8px';titleWrap.style.flexWrap='wrap';
+   const dot=el('span',undefined,'status-dot '+(c.online?'online':'offline'));
+   titleWrap.append(dot,clientTypeIcon(c),el('h3',c.ip));
+   if(c.lan)titleWrap.append(el('span','LAN','chip'));
+   else if(c.country){const fb=flagBadge(c.country);if(fb)titleWrap.append(fb,el('span',countryName(c.country),'muted'))}
+   else titleWrap.append(el('span','WAN','chip'));
+   head.append(titleWrap,button('✕',()=>d.close(),'icon-btn'));
+   const bodyWrap=el('div');bodyWrap.style.padding='16px 20px';
+   const kpis=el('div',undefined,'stats');kpis.style.marginBottom='14px';
+   for(const [v,l] of [
+    [formatSize(c.total_downloaded_bytes||0),'downloaded'],
+    [fmtSpeed(c.last_speed_bps),'last speed'],
+    [fmtSpeed(c.peak_speed_bps),'peak speed'],
+    [c.request_count||0,'HTTP requests'],
+    [relTime(c.last_seen),'last seen'],
+    [relTime(c.first_seen),'first seen']
+   ]){
+    const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',l));kpis.append(st);
+   }
+   bodyWrap.append(kpis);
+   const metaLines=[];
+   if(c.user_name||c.user_email)metaLines.push(`User: ${c.user_name||''}${c.user_email?' <'+c.user_email+'>':''}`);
+   if(c.device_name||c.device_id)metaLines.push(`Console: ${c.device_name||'PS4'}${c.device_id?' ('+c.device_id+')':''}${c.firmware?' · FW '+c.firmware:''}${c.app_version?' · '+c.app_version:''}`);
+   if(c.user_agent)metaLines.push(`Agent: ${c.user_agent}`);
+   if(c.last_path)metaLines.push(`Last path: ${c.last_path}`);
+   if(metaLines.length){
+    const mp=el('div',undefined,'panel');mp.style.marginBottom='14px';mp.style.padding='10px 14px';
+    for(const line of metaLines){const ln=el('div',line,'muted');ln.style.fontSize='12px';ln.style.marginBottom='3px';mp.append(ln)}
+    bodyWrap.append(mp);
+   }
+   const dls=c.downloads||[];
+   bodyWrap.append(el('h3',`Downloaded Games & Packages (${dls.length})`));
+   if(!dls.length){
+    bodyWrap.append(el('p','No game or PKG downloads (>= 64 KB) recorded from this IP yet.','muted'));
+   }else{
+    const tbl=el('table',undefined,'sonarr-table');
+    tbl.innerHTML='<thead><tr><th>Game / Package</th><th>Type / Version</th><th>Size</th><th>Speed</th><th>Status</th><th>When</th></tr></thead>';
+    const tb=el('tbody');
+    for(const dl of dls){
+     const tr=el('tr');
+     const tdG=el('td');tdG.append(el('strong',dl.title||dl.title_id||'PKG'));
+     if(dl.title_id)tdG.append(el('div',dl.title_id,'muted'));
+     const tdTV=el('td',`${dl.type||'pkg'}${dl.version?' · v'+dl.version:''}`);
+     const tdSz=el('td',`${formatSize(dl.bytes||0)}${dl.total_size?' / '+formatSize(dl.total_size):''}`);
+     const tdSp=el('td',fmtSpeed(dl.avg_speed_bps));
+     const tdSt=el('td');
+     const b=el('span',dl.completed?'Completed':'Partial','chip');
+     b.style.color=dl.completed?'#34d399':'#fbbf24';
+     tdSt.append(b);
+     const tdAt=el('td',relTime(dl.at));tdAt.title=dl.at||'';
+     tr.append(tdG,tdTV,tdSz,tdSp,tdSt,tdAt);tb.append(tr);
+    }
+    tbl.append(tb);bodyWrap.append(tbl);
+   }
+   d.append(head,bodyWrap);
+   d.onclick=e=>{if(e.target===d)d.close()};
+   d.onclose=()=>d.remove();
+   document.body.append(d);d.showModal();
+  };
 
   const actionLabels={client_pkg:'PKG DL',self_update:'Self Update',update_check:'Update Check',feed:'Feed',pkg:'Game PKG',video:'Video',sync:'Sync',pair_req:'Pair Req',activate:'Activated',login:'Login',guide:'Guide',error:'Error',app:'PS4 App'};
   const statusBadge=st=>{
@@ -1837,8 +1980,11 @@ async function admin(){
    const tb=el('tbody');
    for(const d of list){
     const tr=el('tr');
-    const tdIP=el('td');tdIP.append(el('code',d.ip));
-    if(d.country)tdIP.append(document.createTextNode(' '),el('span',ccFlag(d.country),'chip'));
+    const tdIP=el('td');
+    const ipBtn=el('button',d.ip,'ip-link');ipBtn.type='button';ipBtn.title='Click to view downloaded games';
+    ipBtn.onclick=()=>{const rec=(lastData.clients||[]).find(x=>x.ip===d.ip);openIPDetails(rec||{ip:d.ip,country:d.country,user_name:d.user_name,user_email:d.user_email,device_name:d.device_name,online:true,downloads:[]})};
+    tdIP.append(ipBtn);
+    if(d.country){const fb=flagBadge(d.country);if(fb)tdIP.append(document.createTextNode(' '),fb)}
     const who=d.user_name||d.user_email||d.device_name||'Anonymous';
     const tdWho=el('td',who);
     const tdGame=el('td');tdGame.append(el('strong',d.title||d.title_id||'PKG'));
@@ -1863,10 +2009,18 @@ async function admin(){
     const ipRow=el('div');ipRow.style.display='flex';ipRow.style.alignItems='center';ipRow.style.gap='6px';ipRow.style.flexWrap='wrap';
     const dot=el('span',undefined,'status-dot '+(c.online?'online':'offline'));
     dot.title=c.online?'Online now (active in last 5 min)':'Offline · last seen '+relTime(c.last_seen);
-    ipRow.append(dot,el('code',c.ip));
-    if(c.lan)ipRow.append(el('span','LAN','chip'));
-    else if(c.country)ipRow.append(el('span',ccFlag(c.country),'chip'));
-    else ipRow.append(el('span','WAN','chip'));
+    const ipBtn=el('button',c.ip,'ip-link');
+    ipBtn.type='button';
+    ipBtn.title='Click to view downloaded games & details';
+    ipBtn.onclick=()=>openIPDetails(c);
+    ipRow.append(dot,clientTypeIcon(c),ipBtn);
+    if(c.lan){
+     const lan=el('span','LAN','chip');lan.title='Local network IP (private LAN)';ipRow.append(lan);
+    }else if(c.country){
+     const fb=flagBadge(c.country);if(fb)ipRow.append(fb);
+    }else{
+     const wan=el('span','WAN','chip');wan.title='Public internet IP (country not resolved yet)';ipRow.append(wan);
+    }
     ipRow.append(copyIP(c.ip));
     tdIP.append(ipRow);
     if(c.user_agent){
@@ -1892,7 +2046,10 @@ async function admin(){
      if(c.peak_speed_bps>0)spdParts.push('peak '+fmtSpeed(c.peak_speed_bps));
      if(spdParts.length)tdBw.append(el('div',spdParts.join(' · '),'muted'));
     }else{
-     tdBw.append(el('span',`${c.request_count||0} reqs`,'muted'));
+     const rc=c.request_count||0;
+     const rq=el('span',`— (${rc} ${rc===1?'request':'requests'})`,'muted');
+     rq.title='No PKG downloads >= 64 KB recorded yet · '+rc+' HTTP requests to the server';
+     tdBw.append(rq);
     }
 
     const tdGames=el('td');
@@ -1939,11 +2096,18 @@ async function admin(){
     tdTime.append(tLast,tFirst);
 
     const tdDel=el('td');
-    tdDel.append(button('Remove',async()=>{
+    const rmBtn=el('button','×','remove-x-btn');
+    rmBtn.type='button';
+    rmBtn.title='Remove';
+    rmBtn.setAttribute('aria-label','Remove IP '+c.ip);
+    rmBtn.onclick=async()=>{
+     const ok=await confirmRemoveIP(c.ip);
+     if(!ok)return;
      await api('clients?ip='+encodeURIComponent(c.ip),'DELETE');
      notify('Removed '+c.ip);
      await loadClients();
-    },'icon-btn'));
+    };
+    tdDel.append(rmBtn);
 
     tr.append(tdIP);
     if(showUserCol){
@@ -1997,9 +2161,7 @@ async function admin(){
      }else{
       const gd=el('span',undefined,'status-dot '+(g.online_count>0?'online':'offline'));
       gd.title=g.online_count>0?`${g.online_count} IP(s) online`:'Offline';
-      titleLine.append(gd,el('h2',g.user_name||g.user_email||g.user_id));
-      if(g.user_role)titleLine.append(el('span',g.user_role.toUpperCase(),'chip'));
-      if(g.user_provider)titleLine.append(el('span',g.user_provider.toUpperCase(),'chip'));
+      titleLine.append(gd,el('h2',g.user_name||g.user_email||g.user_id),roleBadge(g.user_role,g.user_provider));
       if(g.activated_count>0){
        const act=el('span',`${g.activated_count} console${g.activated_count===1?'':'s'} activated`,'chip');
        act.style.background='rgba(16,185,129,0.18)';act.style.color='#34d399';titleLine.append(act);

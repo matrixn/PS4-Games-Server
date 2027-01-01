@@ -441,6 +441,24 @@ footer { max-width: none; width: 100%; margin: 0; padding: 16px 36px; font-size:
 .status-dot.offline { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18); }
 .presence-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .sidebar-footer .presence-inline { margin-top: 6px; }
+.flag-img { width: 20px; height: 15px; border-radius: 2px; object-fit: cover; box-shadow: 0 0 0 1px rgba(255,255,255,0.16); vertical-align: middle; flex-shrink: 0; }
+.client-type-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 5px; background: rgba(148,163,184,0.12); color: #cbd5e1; flex-shrink: 0; }
+.client-type-icon.ps4 { background: rgba(56,189,248,0.16); color: #38bdf8; }
+.client-type-icon.web { background: rgba(16,185,129,0.16); color: #34d399; }
+.client-type-icon.cli { background: rgba(245,158,11,0.16); color: #fbbf24; }
+.ip-link { background: none; border: 0; padding: 2px 4px; margin: 0; font: 600 12.5px/1.2 ui-monospace, monospace; color: #7dd3fc; cursor: pointer; border-radius: 4px; text-decoration: underline dotted rgba(125,211,252,0.5); }
+.ip-link:hover { background: rgba(56,189,248,0.14); color: #bae6fd; }
+.remove-x-btn { background: transparent; border: 1px solid rgba(248,113,113,0.3); color: #f87171; width: 26px; height: 26px; border-radius: 6px; font-size: 16px; line-height: 1; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.remove-x-btn:hover { background: rgba(239,68,68,0.2); border-color: rgba(248,113,113,0.65); color: #fecaca; }
+.role-badges { display: inline-flex; align-items: center; gap: 6px; }
+.chip-icon { display: inline-flex; align-items: center; gap: 4px; }
+.chip-admin { background: rgba(56,189,248,0.16); color: #7dd3fc; border-color: rgba(56,189,248,0.35); }
+.inline-ico { display: inline-flex; align-items: center; line-height: 0; }
+.inline-ico svg { width: 12px; height: 12px; }
+.confirm-dialog { max-width: 440px; }
+.confirm-box { padding: 4px 18px 18px; }
+.danger-btn { background: rgba(220,38,38,0.85); color: #fff; border-color: rgba(248,113,113,0.5); }
+.danger-btn:hover { background: #dc2626; }
 
 .mapping { border: 1px solid var(--line); padding: 14px; border-radius: var(--radius); margin: 12px 0; background: var(--bg-elevated); }
 .mapping .row label { margin-top: 6px; }

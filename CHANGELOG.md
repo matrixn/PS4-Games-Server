@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.66
+
+- Polish **System → Clients** UI:
+  - Replace Unicode emoji country flags (which render as letters on Windows) with real PNG flag images from `flagcdn.com` with full country name tooltips and graceful text-code fallback.
+  - Add client type icons (**PS4 Console App**, **Web Browser**, **CLI / Downloader**, **Other**) next to every IP address.
+  - Make every IP clickable to open a details modal showing full stats, metadata, and the complete list of downloaded games/PKGs.
+  - Deduplicate and refine user role/provider badges with inline SVG icons (removes duplicate `ADMIN` labels).
+  - Clarify non-download bandwidth text (`— (N requests)` with tooltip) and `WAN` / `LAN` tooltips.
+  - Replace the `Remove` button with a compact red `×` icon with tooltip and a custom Yes/No confirmation dialog.
+
 ## 0.2.65
 
 - Upgrade **Connected Consoles & IPs** (`internal/server/clients.go`, **System → Clients**) with **country flags**, **live active downloads**, **transfer speed (MB/s)**, and **per-IP downloaded game history**:
