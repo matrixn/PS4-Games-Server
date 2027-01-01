@@ -89,6 +89,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/ui/guide/step3-usb.jpg`
 - `internal/server/ui/guide/step4-goldhen.jpg`
 - `internal/server/ui/guide/step5-connect.jpg`
+- `internal/server/ui/i18n.js`
 - `internal/server/ui/index.html`
 - `internal/server/ui/lang/en.json`
 - `internal/server/ui/lang/ro.json`

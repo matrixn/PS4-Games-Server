@@ -381,7 +381,7 @@
   async function resolveGuideLang() {
     const qsLang = new URLSearchParams(location.search).get('lang');
     if (qsLang && I18N[qsLang]) return { lang: qsLang, detected: false, country: '' };
-    const saved = localStorage.getItem('playarr_guide_lang');
+    const saved = localStorage.getItem('ps4_ui_lang') || localStorage.getItem('playarr_guide_lang');
     if (saved && I18N[saved]) return { lang: saved, detected: false, country: '' };
     try {
       const r = await fetch('/api/v1/guide/lang', { cache: 'no-store' });
@@ -500,6 +500,7 @@
         b.innerHTML = FLAGS[code] + `<span>${code.toUpperCase()}</span>`;
         b.onclick = () => {
           localStorage.setItem('playarr_guide_lang', code);
+          localStorage.setItem('ps4_ui_lang', code);
           langInfo = { lang: code, detected: false, country: '' };
           const url = new URL(location.href);
           url.searchParams.set('lang', code);

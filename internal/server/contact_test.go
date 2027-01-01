@@ -23,9 +23,12 @@ func TestContactPageAndValidation(t *testing.T) {
 	defer a.Close()
 	h := a.Handler(false)
 
-	// /contact serves HTML page publicly.
+	// /contact and /i18n.js serve publicly.
 	if w := request(t, h, "GET", "/contact", nil, nil, ""); w.Code != 200 {
 		t.Fatalf("expected 200 for /contact, got %d", w.Code)
+	}
+	if w := request(t, h, "GET", "/i18n.js", nil, nil, ""); w.Code != 200 {
+		t.Fatalf("expected 200 for /i18n.js, got %d", w.Code)
 	}
 
 	// Invalid captcha rejected.

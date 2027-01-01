@@ -480,6 +480,12 @@ footer { max-width: none; width: 100%; margin: 0; padding: 16px 36px; font-size:
 .bar-fill { height: 100%; border-radius: 4px; background: #38bdf8; }
 .button-link { display: inline-flex; align-items: center; padding: 7px 13px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg-elevated); color: var(--ink); text-decoration: none; font-size: 13px; }
 .button-link:hover { border-color: #38bdf8; color: #bae6fd; }
+.lang-switcher { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 999px; background: rgba(15,28,46,0.78); border: 1px solid rgba(148,163,184,0.22); backdrop-filter: blur(8px); }
+.lang-switcher-floating { position: fixed; top: 16px; right: 18px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
+.lang-switcher-header { margin-right: 6px; }
+.lang-flag-btn { background: transparent; border: 1px solid transparent; padding: 3px 4px; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; opacity: 0.62; transition: opacity .15s, border-color .15s, background .15s; }
+.lang-flag-btn:hover { opacity: 1; background: rgba(255,255,255,0.08); }
+.lang-flag-btn.active { opacity: 1; border-color: #38bdf8; background: rgba(56,189,248,0.16); }
 
 .mapping { border: 1px solid var(--line); padding: 14px; border-radius: var(--radius); margin: 12px 0; background: var(--bg-elevated); }
 .mapping .row label { margin-top: 6px; }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.73
+
+- Add site-wide 6-language **i18n** (`en`, `ro`, `es`, `fr`, `de`, `it`, `internal/server/ui/i18n.js`, served at `/i18n.js`):
+  - Unified persistence across ALL pages (`ps4_ui_lang` + `playarr_guide_lang` synced with `/guide`) with automatic first-visit IP detection via `/api/v1/guide/lang`.
+  - Real PNG flag language switcher bar in the top-right corner of public pages (`/login`, `/contact`, `/recovery`, `/confirm-code`, `/verify`, `/setup`) and in the top header bar when signed in.
+  - Translates Login/Register, Contact, navigation sidebar, search placeholder, and global footer across all 6 languages.
+
 ## 0.2.72
 
 - Add public **Contact** page (`/contact`, `internal/server/contact.go`, `POST /api/v1/contact`) inviting users to contribute, suggest features, or report bugs via GitHub Issues or by sending a CAPTCHA-protected, rate-limited message straight to the administrator's email through the configured mail transport.

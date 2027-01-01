@@ -3,13 +3,21 @@
 const content=document.querySelector('#content'),heading=document.querySelector('#heading'),message=document.querySelector('#message');let csrf='';let feedURLs={};let savedIGDBSecret=false;
 let uiLang=localStorage.getItem('ps4_ui_lang')||'en';
 let uiDict={};
-function t(key,fallback){return uiDict[key]||fallback||key}
+function t(key,fallback){return uiDict[key]||(window.playarrI18n?window.playarrI18n.t(key,fallback):fallback)||key}
 async function loadLang(){
- try{const r=await fetch('/lang/'+encodeURIComponent(uiLang)+'.json');if(r.ok)uiDict=await r.json();}catch{}
+ if(window.playarrI18n){uiLang=await window.playarrI18n.detectIfUnset();}
+ uiDict={};
+ if(uiLang==='en'||uiLang==='ro'){
+  try{const r=await fetch('/lang/'+encodeURIComponent(uiLang)+'.json');if(r.ok)uiDict=await r.json();}catch{}
+ }
  translateChrome();
+ if(window.playarrI18n){
+  window.playarrI18n.translateFooter();
+  window.playarrI18n.mountSwitcher();
+ }
 }
 function translateChrome(){
- const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',saves:'nav.saves',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',logs:'nav.logs',users:'nav.users'};
+ const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',saves:'nav.saves',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',audit:'nav.audit',clients:'nav.clients',analytics:'nav.analytics',downloads:'nav.downloads',logs:'nav.logs',users:'nav.users'};
  for(const [nav,key] of Object.entries(map)){
   const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
   if(!a)continue;
@@ -1126,8 +1134,8 @@ async function login(){
 
  const showRegisterTab=Boolean(providers.allow_registration);
  const tabBar=el('div',undefined,'auth-tabs');
- const tabLogin=el('button','Sign In','auth-tab active');tabLogin.type='button';
- const tabReg=el('button','Register','auth-tab');tabReg.type='button';
+ const tabLogin=el('button',t('login.tab_login','Sign In'),'auth-tab active');tabLogin.type='button';
+ const tabReg=el('button',t('login.tab_register','Register'),'auth-tab');tabReg.type='button';
  tabBar.append(tabLogin);
  if(showRegisterTab)tabBar.append(tabReg);
  if(showRegisterTab)card.append(tabBar);
@@ -1163,11 +1171,11 @@ async function login(){
 
  // Tab 1: Manual Sign In form
  const loginForm=el('form',undefined,'auth-form');
- const user=field(loginForm,providers.users_enabled?'Username or email':'Administrator username','','text');
- const pass=field(loginForm,'Password','','password');
+ const user=field(loginForm,providers.users_enabled?t('login.user_label','Username or email'):t('login.admin_label','Administrator username'),'','text');
+ const pass=field(loginForm,t('login.password','Password'),'','password');
  user.autocomplete='username';pass.autocomplete='current-password';user.required=true;pass.required=true;
  loginForm.append(loginCap.box);
- const loginBtn=el('button','Sign In','primary auth-submit');loginBtn.type='submit';
+ const loginBtn=el('button',t('login.submit','Sign In'),'primary auth-submit');loginBtn.type='submit';
  loginForm.append(loginBtn);
  loginForm.onsubmit=async e=>{
   e.preventDefault();loginBtn.disabled=true;
@@ -1187,12 +1195,12 @@ async function login(){
 
  // Tab 2: Manual Registration form
  const regForm=el('form',undefined,'auth-form');regForm.hidden=true;
- const rName=field(regForm,'Display name','','text');rName.required=true;
- const rEmail=field(regForm,'Email address','','email');rEmail.required=true;rEmail.autocomplete='email';
- const rPass=field(regForm,'Password (min 12 chars)','','password');rPass.required=true;rPass.autocomplete='new-password';
- const rInvite=field(regForm,'Invite code (optional)',qs.get('invite')||'','text');rInvite.placeholder='PLYR-XXXX-XXXX';
+ const rName=field(regForm,t('login.reg_name','Display name'),'','text');rName.required=true;
+ const rEmail=field(regForm,t('login.reg_email','Email address'),'','email');rEmail.required=true;rEmail.autocomplete='email';
+ const rPass=field(regForm,t('login.reg_pass','Password (min 12 chars)'),'','password');rPass.required=true;rPass.autocomplete='new-password';
+ const rInvite=field(regForm,t('login.reg_invite','Invite code (optional)'),qs.get('invite')||'','text');rInvite.placeholder='PLYR-XXXX-XXXX';
  regForm.append(regCap.box);
- const regBtn=el('button','Create Account','primary auth-submit');regBtn.type='submit';
+ const regBtn=el('button',t('login.reg_submit','Create Account'),'primary auth-submit');regBtn.type='submit';
  regForm.append(regBtn);
  regForm.onsubmit=async e=>{
   e.preventDefault();regBtn.disabled=true;
@@ -1229,21 +1237,21 @@ async function login(){
  if(providers.google_enabled){
   const target=encodeURIComponent(nextUrl==='/admin'?'/consoles':nextUrl);
   const gHref='/api/v1/auth/google/start?next='+target;
-  card.append(el('div','or continue with Google','login-divider'));
+  card.append(el('div',t('login.or_google','or continue with Google'),'login-divider'));
   const gRow=el('div',undefined,'google-actions');
   const gLogin=el('a',undefined,'google-btn');gLogin.href=gHref;
-  gLogin.append(el('span','G','google-g'),el('span','Login with Google'));
+  gLogin.append(el('span','G','google-g'),el('span',t('login.google_in','Login with Google')));
   const gReg=el('a',undefined,'google-btn google-btn-alt');gReg.href=gHref;
-  gReg.append(el('span','G','google-g'),el('span','Register with Google'));
+  gReg.append(el('span','G','google-g'),el('span',t('login.google_reg','Register with Google')));
   gRow.append(gLogin,gReg);
   card.append(gRow);
-  card.append(el('p','New Google accounts are created automatically on first sign-in.','auth-hint'));
+  card.append(el('p',t('login.google_hint','New Google accounts are created automatically on first sign-in.'),'auth-hint'));
  }
  const recLinkWrap=el('div',undefined,'auth-recovery-row');
- const recLink=el('a','Forgot to activate your account?','auth-recovery-link');
+ const recLink=el('a',t('login.forgot_activate','Forgot to activate your account?'),'auth-recovery-link');
  recLink.href='/recovery';
  const sepDot=el('span',' · ','muted');
- const contactLink=el('a','Suggestions or bugs? Contact us','auth-recovery-link');
+ const contactLink=el('a',t('login.contact_cta','Suggestions or bugs? Contact us'),'auth-recovery-link');
  contactLink.href='/contact';
  recLinkWrap.append(recLink,sepDot,contactLink);
  card.append(recLinkWrap);
@@ -1291,32 +1299,32 @@ function attachAuthBackdrop(){
 async function contactPage(){
  document.body.classList.add('auth-screen');
  attachAuthBackdrop();
- heading.textContent='Contact Playarr';
+ heading.textContent=t('contact.page_title','Contact Playarr');
  const card=el('div',undefined,'auth-card');
  card.style.maxWidth='560px';
- card.append(el('h2','Want to get involved?'));
- const sub=el('p','Do you have suggestions? Found a bug? Use GitHub or leave us a message — it goes straight to the administrator email.','auth-hint');
+ card.append(el('h2',t('contact.heading','Want to get involved?')));
+ const sub=el('p',t('contact.subtitle','Do you have suggestions? Found a bug? Use GitHub or leave us a message — it goes straight to the administrator email.'),'auth-hint');
  sub.style.textAlign='left';sub.style.marginBottom='14px';
  card.append(sub);
 
  const ghRow=el('div',undefined,'row');ghRow.style.gap='8px';ghRow.style.flexWrap='wrap';ghRow.style.marginBottom='16px';
- const ghSrv=el('a','GitHub Server Issues →','button-link');ghSrv.href='https://github.com/matrixn/PS4-Games-Server/issues/new';ghSrv.target='_blank';ghSrv.rel='noopener';
- const ghCli=el('a','GitHub PS4 Client Issues →','button-link');ghCli.href='https://github.com/matrixn/PS4-Games-Installer/issues/new';ghCli.target='_blank';ghCli.rel='noopener';
+ const ghSrv=el('a',t('contact.gh_server','GitHub Server Issues →'),'button-link');ghSrv.href='https://github.com/matrixn/PS4-Games-Server/issues/new';ghSrv.target='_blank';ghSrv.rel='noopener';
+ const ghCli=el('a',t('contact.gh_client','GitHub PS4 Client Issues →'),'button-link');ghCli.href='https://github.com/matrixn/PS4-Games-Installer/issues/new';ghCli.target='_blank';ghCli.rel='noopener';
  ghRow.append(ghSrv,ghCli);
  card.append(ghRow);
 
  const form=el('form',undefined,'auth-form');
- const catLbl=el('label','Topic');const catSel=el('select');
- for(const [v,l] of [['suggestion','Suggestion / Feature Idea'],['bug','Bug Report'],['get_involved','Want to Get Involved'],['other','Other Message']]){
+ const catLbl=el('label',t('contact.topic','Topic'));const catSel=el('select');
+ for(const [v,l] of [['suggestion',t('contact.topic_suggestion','Suggestion / Feature Idea')],['bug',t('contact.topic_bug','Bug Report')],['get_involved',t('contact.topic_involved','Want to Get Involved')],['other',t('contact.topic_other','Other Message')]]){
   const o=el('option',l);o.value=v;catSel.append(o);
  }
  catLbl.append(catSel);form.append(catLbl);
- const nameIn=field(form,'Your name (optional)','','text');
- const emailIn=field(form,'Your email (optional, for a reply)','','email');
- const msgLbl=el('label','Message');
+ const nameIn=field(form,t('contact.name','Your name (optional)'),'','text');
+ const emailIn=field(form,t('contact.email','Your email (optional, for a reply)'),'','email');
+ const msgLbl=el('label',t('contact.message','Message'));
  const msgIn=document.createElement('textarea');
  msgIn.rows=5;msgIn.required=true;msgIn.minLength=10;msgIn.maxLength=3000;
- msgIn.placeholder='Tell us your idea, bug steps, or how you would like to contribute...';
+ msgIn.placeholder=t('contact.message_ph','Tell us your idea, bug steps, or how you would like to contribute...');
  msgIn.style.width='100%';msgIn.style.resize='vertical';
  msgLbl.append(msgIn);form.append(msgLbl);
 
@@ -1325,7 +1333,7 @@ async function contactPage(){
  const capRow=el('div',undefined,'captcha-row');
  const capImg=document.createElement('img');capImg.alt='Security captcha';capImg.className='captcha-img';
  const capRef=el('button','↻','icon-btn');capRef.type='button';capRef.title='Refresh captcha';
- const capAns=el('input');capAns.type='text';capAns.placeholder='Answer';capAns.required=true;capAns.style.maxWidth='120px';
+ const capAns=el('input');capAns.type='text';capAns.placeholder=t('login.captcha_placeholder','Answer');capAns.required=true;capAns.style.maxWidth='120px';
  async function loadCap(){
   try{
    const r=await fetch('/api/v1/auth/captcha');const d=await r.json();
@@ -1338,7 +1346,7 @@ async function contactPage(){
  form.append(capBox);
  await loadCap();
 
- const sendBtn=el('button','Send Message','primary auth-submit');sendBtn.type='submit';
+ const sendBtn=el('button',t('contact.send','Send Message'),'primary auth-submit');sendBtn.type='submit';
  const statusBox=el('div');statusBox.style.marginTop='10px';
  form.append(sendBtn,statusBox);
 
@@ -1351,7 +1359,7 @@ async function contactPage(){
    });
    const d=await r.json().catch(()=>({}));
    if(!r.ok)throw new Error(d.error||'Failed to send message');
-   statusBox.append(el('p','Thank you! Your message has been sent to the administrator.','success'));
+   statusBox.append(el('p',t('contact.sent_ok','Thank you! Your message has been sent to the administrator.'),'success'));
    msgIn.value='';nameIn.value='';emailIn.value='';
    await loadCap();
   }catch(err){
@@ -1361,7 +1369,7 @@ async function contactPage(){
  };
 
  const backRow=el('div',undefined,'auth-recovery-row');backRow.style.marginTop='14px';
- const backLink=el('a','← Back to Playarr','auth-recovery-link');backLink.href='/';
+ const backLink=el('a',t('contact.back','← Back to Playarr'),'auth-recovery-link');backLink.href='/';
  backRow.append(backLink);
  card.append(form,backRow);
  content.append(card);
