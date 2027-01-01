@@ -196,6 +196,7 @@ func (a *App) newUserSessionLocked(w http.ResponseWriter, r *http.Request, u Use
 			break
 		}
 	}
+	a.recordClientUser(r, u.ID, u.Email, u.Name, u.Role, u.Provider, true)
 	return s
 }
 
@@ -646,7 +647,7 @@ func (a *App) deviceCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pub := strings.TrimRight(a.cfg.PublicURL, "/")
-	a.recordClientDevice(r, devID, devName, "", "", "")
+	a.recordClientDevice(r, devID, devName, "", "", "", "", "", "", "", "pair_req")
 	jsonOut(w, 200, map[string]any{
 		"code":             code,
 		"device_id":        devID,
@@ -787,6 +788,7 @@ func (a *App) deviceActivate(w http.ResponseWriter, r *http.Request, s session) 
 			userConsoleCount++
 		}
 	}
+	a.recordClientDevice(r, pc.DeviceID, devName, "", "", ownerID, s.Email, s.Name, s.Role, s.Provider, "activate")
 	jsonOut(w, 200, map[string]any{
 		"status":      "activated",
 		"device_id":   pc.DeviceID,

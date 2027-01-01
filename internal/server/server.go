@@ -1656,14 +1656,22 @@ func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	consoleID := payload.ConsoleID
+	userID := ""
 	userEmail := ""
+	userName := ""
+	userRole := ""
+	userProvider := ""
 	if hasDev {
 		consoleID = dev.ID
+		userID = dev.UserID
 		a.mu.Lock()
 		st := a.loadUsersStore()
 		for _, u := range st.Users {
 			if u.ID == dev.UserID {
 				userEmail = u.Email
+				userName = u.Name
+				userRole = u.Role
+				userProvider = u.Provider
 				break
 			}
 		}
@@ -1718,7 +1726,7 @@ func (a *App) consoleSync(w http.ResponseWriter, r *http.Request) {
 		_ = a.saveUsersStore(st)
 		a.mu.Unlock()
 	}
-	a.recordClientDevice(r, consoleID, payload.Name, payload.Firmware, payload.AppVersion, userEmail)
+	a.recordClientDevice(r, consoleID, payload.Name, payload.Firmware, payload.AppVersion, userID, userEmail, userName, userRole, userProvider, "sync")
 	record := map[string]any{
 		"console_id": consoleID,
 		"installed":  payload.Installed,

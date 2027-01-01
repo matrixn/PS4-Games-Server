@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.61
+
+- Upgrade **Connected Consoles & IPs** (`internal/server/clients.go`, **System → Clients**) with smart user grouping, console activation status, and anonymous public traffic tracking:
+  - Automatically links logged-in web/OAuth sessions (`newUserSessionLocked`), cookie-authenticated downloads/requests, and paired console syncs/activations to the owning user account (`user_id`, `user_email`, `user_name`, `user_role`, `user_provider`, `last_login_at`).
+  - Tracks per-IP activity tags (`client_pkg`, `self_update`, `update_check`, `feed`, `pkg`, `video`, `sync`, `pair_req`, `activate`, `login`, `guide`, `error`), so anonymous visitors downloading the public `.pkg` or viewing `/guide` are clearly visible even without an account.
+  - Computes live `activation_status` (`activated` / `other_user` / `not_activated` / `anonymous`) and returns user-grouped data (`groups`, including a dedicated `_anonymous` group) alongside flat `clients`.
+  - Upgraded **System → Clients** UI with **Grouped by User** (default) / **Flat IP List** toggle, 6 KPI cards (`unique IPs`, `known users`, `activated consoles`, `anonymous IPs`, `PKG downloaders`, `total requests`), filter (`All`, `PS4 App only`, `Activated consoles`, `Anonymous / No account`, `PKG downloaders`), per-user console strip, and color-coded status & activity chips.
+
 ## 0.2.60
 
 - Add persistent **Connected Consoles & IPs** tracking (`internal/server/clients.go`, stored in `<DataDir>/clients.json`, bounded to 2,000 entries with throttled atomic flushes):
