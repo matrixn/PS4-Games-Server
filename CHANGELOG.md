@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.71
+
+- Switch Leaflet map tiles in **System → Analytics** from CARTO (now requiring an API key) to keyless **Esri `World_Dark_Gray_Base`** dark-mode tiles — free, no API key, no watermark.
+
 ## 0.2.70
 
 - Replace the simplified SVG world map in **System → Analytics** with a real interactive dark-mode world map powered by self-hosted **Leaflet 1.9.4** (`internal/server/ui/leaflet.js`, `leaflet.css`, `LEAFLET_LICENSE.txt`, served locally for strict CSP) and free **CartoDB Dark Matter** (`OpenStreetMap` + `CARTO`) tiles — featuring pan/zoom, glowing color-coded markers (online / PS4 / web), auto-fit bounds, and dark-themed popups with country flags, alias, city, ISP, downloads, and bandwidth.
