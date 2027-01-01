@@ -103,7 +103,8 @@ func (a *App) invitesAPI(w http.ResponseWriter, r *http.Request, s session) {
 	case "GET":
 		a.mu.Lock()
 		a.loadInvitesLocked()
-		out := append([]InviteCode(nil), a.invites...)
+		out := make([]InviteCode, len(a.invites))
+		copy(out, a.invites)
 		a.mu.Unlock()
 		sort.Slice(out, func(i, j int) bool {
 			return out[i].CreatedAt > out[j].CreatedAt

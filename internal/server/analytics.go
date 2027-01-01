@@ -428,7 +428,7 @@ func (a *App) analyticsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var pins []mapPin
+	pins := []mapPin{}
 	// Track client IPs & versions for map pins + version adoption.
 	verIPCount := map[string]map[string]bool{}
 	verConsoleCount := map[string]map[string]bool{}
@@ -554,7 +554,7 @@ func (a *App) analyticsAPI(w http.ResponseWriter, r *http.Request) {
 		verKeys[k] = true
 	}
 	totalTracked := 0
-	var versions []verRow
+	versions := []verRow{}
 	for v := range verKeys {
 		cc := len(verConsoleCount[v])
 		ic := len(verIPCount[v])

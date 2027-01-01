@@ -2490,7 +2490,7 @@ async function admin(){
   const invUses=el('input');invUses.type='number';invUses.value='1';invUses.min='1';invUses.max='100';invUses.style.width='80px';invUses.title='Max uses';
   const invHost=el('div');
   async function loadInvites(){
-   const list=await api('invites');
+   const list=(await api('invites'))||[];
    invHost.replaceChildren();
    if(!list.length){invHost.append(el('p','No invite codes generated yet.','muted'));return}
    const tbl=el('table',undefined,'sonarr-table');

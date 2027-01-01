@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.68
+
+- Fix `Cannot read properties of null (reading 'length')` error when opening **System → Users** with no invite codes yet (`internal/server/invites.go` now returns `[]` instead of `null`; defensive fallback added in `internal/server/ui/app.js`). Also ensure `analytics` returns `[]` instead of `null` for empty `pins` and `versions`.
+
 ## 0.2.67
 
 - Add **Analytics & World Map** page (**System → Analytics**, `/admin?tab=analytics`, `internal/server/analytics.go`, `internal/server/ui/analytics.js`):

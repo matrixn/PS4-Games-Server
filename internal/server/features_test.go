@@ -119,7 +119,10 @@ func TestAnalyticsAliasDownloadsInvitesAndAlerts(t *testing.T) {
 		t.Fatalf("unexpected versions: %+v", aResp.Versions)
 	}
 
-	// 4. Invite Share Codes (single-use)
+	// 4. Invite Share Codes (empty list must be [] not null, then single-use)
+	if emptyInv := request(t, h, "GET", "/api/v1/invites", nil, cookie, csrf); emptyInv.Code != 200 || strings.TrimSpace(emptyInv.Body.String()) != "[]" {
+		t.Fatalf("expected [] for empty invites, got %d %q", emptyInv.Code, emptyInv.Body.String())
+	}
 	iw := request(t, h, "POST", "/api/v1/invites", map[string]any{
 		"note": "Friend test", "ttl_hours": 24, "max_uses": 1,
 	}, cookie, csrf)
