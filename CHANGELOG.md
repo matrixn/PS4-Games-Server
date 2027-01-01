@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.76
+
+- Detect in-progress cloud downloads (`.pkg.part` and `.pkg.!qb`) in **Settings → Cloud Storage** (`internal/server/cloud.go`, `internal/server/ui/app.js`):
+  - Reports both `file_count` (ready `.pkg`) and `downloading_count` (in-progress) in `Test Connection`, `Scan Cloud Now`, and KPI cards.
+  - Displays an **Indexed Cloud Files** table in admin with green **`Ready`** and amber **`Downloading`** badges.
+  - Keeps incomplete `.pkg.part` / `.pkg.!qb` files excluded from PS4 `/feeds/` so consoles never attempt to install unfinished packages.
+
 ## 0.2.75
 
 - Add **Cloud Storage / Feral Hosting Integration** (`internal/config/config.go`, `internal/server/cloud.go`, **Settings → Cloud Storage**, `/admin?tab=cloud`):

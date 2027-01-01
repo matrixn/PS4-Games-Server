@@ -19,6 +19,7 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 			_, _ = w.Write([]byte(`<html><body>
 <a href="../">../</a>
 <a href="God_of_War_CUSA07408_v01.00.pkg">God_of_War_CUSA07408_v01.00.pkg</a> 01-Jan-2027 12:00 40G
+<a href="Elden_Ring_CUSA18723_v01.00.pkg.part">Elden_Ring_CUSA18723_v01.00.pkg.part</a> 01-Jan-2027 12:01 12G
 <a href="updates/">updates/</a> 01-Jan-2027 12:00 -
 </body></html>`))
 		case "/user/games/updates/":
@@ -59,7 +60,7 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 	tw := request(t, h, "POST", "/api/v1/cloud/test", map[string]any{
 		"base_url": feral.URL + "/user/games/",
 	}, cookie, csrf)
-	if tw.Code != 200 || !strings.Contains(tw.Body.String(), `"file_count":2`) {
+	if tw.Code != 200 || !strings.Contains(tw.Body.String(), `"file_count":2`) || !strings.Contains(tw.Body.String(), `"downloading_count":1`) {
 		t.Fatalf("cloud/test failed: %d %s", tw.Code, tw.Body.String())
 	}
 
@@ -75,7 +76,7 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 
 	// 3. Scan cloud catalog
 	sw := request(t, h, "POST", "/api/v1/cloud/scan", map[string]any{}, cookie, csrf)
-	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"file_count":2`) {
+	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"file_count":2`) || !strings.Contains(sw.Body.String(), `"downloading_count":1`) {
 		t.Fatalf("cloud/scan failed: %d %s", sw.Code, sw.Body.String())
 	}
 

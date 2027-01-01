@@ -1867,16 +1867,40 @@ async function admin(){
   const cfg=await api('cloud');
   const kpi=el('div',undefined,'stats');kpi.style.marginBottom='16px';
   const modeLabels={both:'Both (Internal + Cloud)',internal:'Internal Storage (NAS)',cloud:'Cloud Storage (Remote)'};
+  const filesWrap=el('div');filesWrap.style.marginTop='16px';
+  const renderFiles=d=>{
+   filesWrap.replaceChildren();
+   const list=d.files||[];
+   if(!list.length)return;
+   const fp=el('div',undefined,'panel');
+   fp.append(el('h2',`Indexed Cloud Files (${list.length})`));
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>Status</th><th>Game / File</th><th>Title ID</th><th>Type / Version</th><th>Size</th></tr></thead>';
+   const tb=el('tbody');
+   for(const f of list){
+    const tr=el('tr');
+    const tdSt=el('td');
+    const badge=el('span',f.downloading?'Downloading':'Ready','chip');
+    if(f.downloading){badge.style.background='rgba(245,158,11,0.18)';badge.style.color='#fbbf24';badge.style.borderColor='rgba(251,191,36,0.45)'}
+    else{badge.style.background='rgba(16,185,129,0.18)';badge.style.color='#34d399';badge.style.borderColor='rgba(52,211,153,0.45)'}
+    tdSt.append(badge);
+    const tdN=el('td');tdN.append(el('strong',f.name||f.rel_path),el('div',f.rel_path,'pkg-path'));
+    tr.append(tdSt,tdN,el('td',f.title_id||'—'),el('td',`${f.type||'game'} · v${f.version||'—'}`),el('td',f.size_bytes?formatSize(f.size_bytes):'—'));
+    tb.append(tr);
+   }
+   tbl.append(tb);fp.append(tbl);filesWrap.append(fp);
+  };
   const renderKPI=d=>{
    kpi.replaceChildren();
    for(const [v,l] of [
     [modeLabels[d.storage_mode]||'Both','active storage mode'],
-    [d.file_count||0,'indexed cloud PKGs'],
-    [formatSize(d.total_bytes||0),'cloud library size'],
-    [d.enabled?'Connected':'Disabled','cloud status']
+    [d.file_count||0,'ready cloud PKGs'],
+    [d.downloading_count||0,'downloading (.pkg.part)'],
+    [formatSize(d.total_bytes||0),'cloud library size']
    ]){
     const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',l));kpi.append(st);
    }
+   renderFiles(d);
   };
   renderKPI(cfg);
 
@@ -1925,8 +1949,9 @@ async function admin(){
     statusMsg.className='muted';statusMsg.textContent='Testing connection to remote server…';
     try{
      const res=await api('cloud/test','POST',{base_url:baseIn.value.trim(),index_url:idxIn.value.trim(),username:userIn.value.trim(),password:passIn.value,token:tokIn.value});
-     statusMsg.className='success';statusMsg.textContent=`Success! Found ${res.file_count} PKG file(s) (${formatSize(res.total_bytes||0)}).`;
-     notify(`Connected! Found ${res.file_count} PKG files.`);
+     const dlPart=res.downloading_count?` and ${res.downloading_count} downloading (.pkg.part)`:'';
+     statusMsg.className='success';statusMsg.textContent=`Success! Found ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}).`;
+     notify(`Connected! ${res.file_count} ready${dlPart}.`);
     }catch(e){statusMsg.className='error';statusMsg.textContent=e.message;notify(e.message,true)}
    }),
    button('Scan Cloud Now',async()=>{
@@ -1935,8 +1960,9 @@ async function admin(){
      await api('cloud','PUT',payload());
      const res=await api('cloud/scan','POST',{});
      renderKPI(res);
-     statusMsg.className='success';statusMsg.textContent=`Indexed ${res.file_count} PKG file(s) (${formatSize(res.total_bytes||0)}) at ${new Date(res.scanned_at).toLocaleString()}.`;
-     notify(`Indexed ${res.file_count} cloud PKG files!`);
+     const dlPart=res.downloading_count?` + ${res.downloading_count} downloading (.pkg.part)`:'';
+     statusMsg.className='success';statusMsg.textContent=`Indexed ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}) at ${new Date(res.scanned_at).toLocaleString()}.`;
+     notify(`Indexed ${res.file_count} ready${dlPart}!`);
     }catch(e){statusMsg.className='error';statusMsg.textContent=e.message;notify(e.message,true)}
    })
   );
@@ -1948,7 +1974,7 @@ async function admin(){
   det.append(el('pre',`# 1. Link your ruTorrent downloads folder into Nginx public_html:\nln -s ~/private/rtorrent/data ~/www/$(whoami)/public_html/games\n\n# 2. Enable directory listing ONLY for this folder (so Playarr can scan .pkg files):\nmkdir -p ~/.nginx/conf.d/000-default-server.d\nprintf 'location /games/ { autoindex on; }\\n' > ~/.nginx/conf.d/000-default-server.d/playarr.conf\n/usr/sbin/nginx -s reload -c ~/.nginx/nginx.conf\n\n# 3. Paste this URL above and click "Test Connection":\nhttps://YOUR_SERVER.feralhosting.com/YOUR_USERNAME/games/`));
   guide.append(det);
 
-  content.append(kpi,panel,conn,guide);
+  content.append(kpi,panel,conn,filesWrap,guide);
   return;
  }
 

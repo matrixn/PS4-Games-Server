@@ -38,14 +38,29 @@ var (
 
 // CloudFileEntry holds one discovered remote PKG file (e.g. from Feral Hosting Nginx).
 type CloudFileEntry struct {
-	RelPath   string `json:"rel_path"`
-	Name      string `json:"name"`
-	TitleID   string `json:"title_id,omitempty"`
-	Type      string `json:"type"` // "game" | "update" | "dlc"
-	Version   string `json:"version,omitempty"`
-	Firmware  string `json:"min_fw,omitempty"`
-	SizeBytes int64  `json:"size_bytes"`
-	Category  string `json:"category"`
+	RelPath     string `json:"rel_path"`
+	Name        string `json:"name"`
+	TitleID     string `json:"title_id,omitempty"`
+	Type        string `json:"type"` // "game" | "update" | "dlc"
+	Version     string `json:"version,omitempty"`
+	Firmware    string `json:"min_fw,omitempty"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Category    string `json:"category"`
+	Downloading bool   `json:"downloading,omitempty"`
+}
+
+func classifyCloudFilename(raw string) (matched bool, downloading bool, cleanPkgName string) {
+	low := strings.ToLower(raw)
+	switch {
+	case strings.HasSuffix(low, ".pkg"):
+		return true, false, raw
+	case strings.HasSuffix(low, ".pkg.part"):
+		return true, true, raw[:len(raw)-len(".part")]
+	case strings.HasSuffix(low, ".pkg.!qb"):
+		return true, true, raw[:len(raw)-len(".!qb")]
+	default:
+		return false, false, raw
+	}
 }
 
 // CloudCatalogCache persists indexed remote PKG entries on disk.
@@ -147,19 +162,20 @@ func parseAutoindexSizes(htmlBody string) map[string]int64 {
 }
 
 func parseCloudPackageMeta(relPath, cat string, sizeBytes int64) CloudFileEntry {
-	base := path.Base(relPath)
+	_, downloading, cleanRel := classifyCloudFilename(relPath)
+	base := path.Base(cleanRel)
 	clean := strings.TrimSuffix(base, filepath.Ext(base))
 	pkgType := "game"
-	low := strings.ToLower(relPath)
+	low := strings.ToLower(cleanRel)
 	switch {
 	case strings.Contains(low, "dlc") || strings.Contains(low, "addon") || strings.Contains(low, "add-on"):
 		pkgType = "dlc"
 	case strings.Contains(low, "update") || strings.Contains(low, "patch") || strings.Contains(low, "-a0"):
 		pkgType = "update"
 	}
-	fm := ps4.ParseFilename("cloud", relPath, pkgType)
+	fm := ps4.ParseFilename("cloud", cleanRel, pkgType)
 	tid := ""
-	if m := reCloudTID.FindStringSubmatch(relPath); len(m) >= 2 {
+	if m := reCloudTID.FindStringSubmatch(cleanRel); len(m) >= 2 {
 		tid = strings.ToUpper(m[1])
 	}
 	name := strings.ReplaceAll(strings.ReplaceAll(clean, "_", " "), ".", " ")
@@ -175,14 +191,15 @@ func parseCloudPackageMeta(relPath, cat string, sizeBytes int64) CloudFileEntry 
 		ver = "01.00"
 	}
 	return CloudFileEntry{
-		RelPath:   strings.TrimLeft(relPath, "/"),
-		Name:      name,
-		TitleID:   tid,
-		Type:      pkgType,
-		Version:   ver,
-		Firmware:  fm.FirmwareTarget,
-		SizeBytes: sizeBytes,
-		Category:  cat,
+		RelPath:     strings.TrimLeft(relPath, "/"),
+		Name:        name,
+		TitleID:     tid,
+		Type:        pkgType,
+		Version:     ver,
+		Firmware:    fm.FirmwareTarget,
+		SizeBytes:   sizeBytes,
+		Category:    cat,
+		Downloading: downloading,
 	}
 }
 
@@ -268,7 +285,7 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 				if rel == "" {
 					rel = strings.TrimLeft(strings.TrimSpace(it.Name), "/")
 				}
-				if !strings.HasSuffix(strings.ToLower(rel), ".pkg") || strings.Contains(rel, "..") {
+				if matched, _, _ := classifyCloudFilename(rel); !matched || strings.Contains(rel, "..") {
 					continue
 				}
 				ent := parseCloudPackageMeta(rel, cat, it.Size)
@@ -336,7 +353,7 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 				}
 				continue
 			}
-			if !strings.HasSuffix(strings.ToLower(unesc), ".pkg") {
+			if matched, _, _ := classifyCloudFilename(unesc); !matched {
 				continue
 			}
 			relFile := strings.TrimLeft(cur.rel+unesc, "/")
@@ -368,6 +385,10 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 	}
 	origin := c.Downloads()
 	for _, f := range cache.Files {
+		// Never advertise incomplete .pkg.part / .pkg.!qb files as installable on PS4 feeds.
+		if f.Downloading {
+			continue
+		}
 		catName := f.Category
 		if !config.SafeName.MatchString(catName) {
 			catName = "games"
@@ -490,21 +511,37 @@ func (a *App) serveCloudPKG(w http.ResponseWriter, r *http.Request) {
 }
 
 func redactedCloudResp(c config.Config, cache CloudCatalogCache) map[string]any {
+	readyCount := 0
+	downloadingCount := 0
+	for _, f := range cache.Files {
+		if f.Downloading {
+			downloadingCount++
+		} else {
+			readyCount++
+		}
+	}
+	filesOut := cache.Files
+	if filesOut == nil {
+		filesOut = []CloudFileEntry{}
+	}
 	return map[string]any{
-		"enabled":         c.Cloud.Enabled,
-		"provider":        c.Cloud.Provider,
-		"base_url":        c.Cloud.BaseURL,
-		"index_url":       c.Cloud.IndexURL,
-		"category":        cloudCategory(c),
-		"username":        c.Cloud.Username,
-		"password_set":    c.Cloud.Password != "",
-		"token_set":       c.Cloud.Token != "",
-		"storage_mode":    cloudStorageMode(c),
-		"proxy_downloads": c.Cloud.ProxyDownloads,
-		"scanned_at":      cache.ScannedAt,
-		"file_count":      len(cache.Files),
-		"total_bytes":     cache.TotalBytes,
-		"last_error":      cache.LastError,
+		"enabled":           c.Cloud.Enabled,
+		"provider":          c.Cloud.Provider,
+		"base_url":          c.Cloud.BaseURL,
+		"index_url":         c.Cloud.IndexURL,
+		"category":          cloudCategory(c),
+		"username":          c.Cloud.Username,
+		"password_set":      c.Cloud.Password != "",
+		"token_set":         c.Cloud.Token != "",
+		"storage_mode":      cloudStorageMode(c),
+		"proxy_downloads":   c.Cloud.ProxyDownloads,
+		"scanned_at":        cache.ScannedAt,
+		"file_count":        readyCount,
+		"downloading_count": downloadingCount,
+		"total_count":       len(filesOut),
+		"total_bytes":       cache.TotalBytes,
+		"last_error":        cache.LastError,
+		"files":             filesOut,
 	}
 }
 
@@ -616,10 +653,21 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 		fail(w, 502, "Connection failed: "+err.Error())
 		return
 	}
+	readyCount := 0
+	downloadingCount := 0
+	for _, f := range files {
+		if f.Downloading {
+			downloadingCount++
+		} else {
+			readyCount++
+		}
+	}
 	jsonOut(w, 200, map[string]any{
-		"ok":          true,
-		"file_count":  len(files),
-		"total_bytes": total,
+		"ok":                true,
+		"file_count":        readyCount,
+		"downloading_count": downloadingCount,
+		"total_count":       len(files),
+		"total_bytes":       total,
 	})
 }
 
