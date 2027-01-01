@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.62
+
+- Format `App` struct field alignment in `internal/server/server.go` with `gofmt` to pass `make check`.
+
 ## 0.2.61
 
 - Upgrade **Connected Consoles & IPs** (`internal/server/clients.go`, **System → Clients**) with smart user grouping, console activation status, and anonymous public traffic tracking:

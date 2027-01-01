@@ -97,24 +97,24 @@ type taskStatus struct {
 }
 
 type App struct {
-	mu          sync.Mutex
-	cfg         config.Config
-	initial     config.Config
-	path        string
-	engine      *scanner.Engine
-	token       string
-	sessions    map[string]session
-	attempts    map[string]attempt
-	captchas    map[string]captchaEntry
-	streamCache map[string]cachedStream
-	videoBusy   map[string]bool
-	videoMu     sync.Mutex
-	videoTask   bool
-	hlsMu       sync.Mutex
-	hlsActive   map[string]bool
-	hlsErr      map[string]string
-	taskMu      sync.Mutex
-	taskStates  map[string]*taskStatus
+	mu              sync.Mutex
+	cfg             config.Config
+	initial         config.Config
+	path            string
+	engine          *scanner.Engine
+	token           string
+	sessions        map[string]session
+	attempts        map[string]attempt
+	captchas        map[string]captchaEntry
+	streamCache     map[string]cachedStream
+	videoBusy       map[string]bool
+	videoMu         sync.Mutex
+	videoTask       bool
+	hlsMu           sync.Mutex
+	hlsActive       map[string]bool
+	hlsErr          map[string]string
+	taskMu          sync.Mutex
+	taskStates      map[string]*taskStatus
 	apiLogs         []apiLogEntry
 	videoLogs       []videoLogEntry
 	clientsMu       sync.Mutex
@@ -123,8 +123,8 @@ type App struct {
 	clientsLastSave time.Time
 	clients         map[string]*ClientRecord
 	ctx             context.Context
-	stop        context.CancelFunc
-	dataLock    *storage.Lock
+	stop            context.CancelFunc
+	dataLock        *storage.Lock
 }
 
 func New(ctx context.Context, path string, c config.Config) (*App, error) {
