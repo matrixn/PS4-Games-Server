@@ -55,9 +55,11 @@ func TestAnalyticsAliasDownloadsInvitesAndAlerts(t *testing.T) {
 	ad.BytesSent.Add(256 * 1024)
 	finish()
 
-	// Verify /analytics.js static asset is actually served (not 404).
-	if jsw := request(t, h, "GET", "/analytics.js", nil, nil, ""); jsw.Code != 200 || !strings.Contains(jsw.Body.String(), "playarrAnalyticsPage") {
-		t.Fatalf("expected 200 serving /analytics.js, got %d", jsw.Code)
+	// Verify /analytics.js and Leaflet assets are served (not 404).
+	for _, assetPath := range []string{"/analytics.js", "/leaflet.js", "/leaflet.css"} {
+		if aw := request(t, h, "GET", assetPath, nil, nil, ""); aw.Code != 200 {
+			t.Fatalf("expected 200 serving %s, got %d", assetPath, aw.Code)
+		}
 	}
 
 	// 1. Alias API

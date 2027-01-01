@@ -76,6 +76,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/invites.go`
 - `internal/server/server.go`
 - `internal/server/server_test.go`
+- `internal/server/ui/LEAFLET_LICENSE.txt`
 - `internal/server/ui/analytics.js`
 - `internal/server/ui/app.js`
 - `internal/server/ui/fallback.png`
@@ -89,6 +90,8 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/ui/index.html`
 - `internal/server/ui/lang/en.json`
 - `internal/server/ui/lang/ro.json`
+- `internal/server/ui/leaflet.css`
+- `internal/server/ui/leaflet.js`
 - `internal/server/ui/playarr-icon.png`
 - `internal/server/ui/style.css`
 - `internal/server/users.go`

@@ -1,32 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 'use strict';
 
-// Simplified equirectangular continent outlines (lon/lat mapped to 1000x500 SVG viewBox).
-// Self-contained vector data so the World Map works offline with strict CSP.
-const PLAYARR_WORLD_PATHS = [
-  // North America
-  'M80,95 L130,68 L205,62 L270,74 L302,102 L275,130 L245,152 L222,190 L238,215 L212,232 L182,212 L160,185 L125,165 L95,135 Z',
-  // Greenland
-  'M318,40 L375,35 L408,58 L382,92 L338,94 L318,68 Z',
-  // South America
-  'M238,238 L280,235 L322,265 L340,305 L318,358 L288,410 L262,438 L248,408 L240,348 L228,285 Z',
-  // Europe
-  'M460,82 L510,66 L565,70 L592,98 L580,126 L548,136 L512,140 L488,150 L465,142 L455,112 Z',
-  // UK & Ireland
-  'M452,96 L465,92 L470,114 L455,118 Z',
-  // Africa
-  'M466,162 L528,154 L575,178 L602,218 L606,268 L576,326 L542,368 L516,356 L496,304 L468,256 L448,214 Z',
-  // Asia
-  'M582,68 L675,58 L785,62 L878,86 L908,118 L875,152 L832,175 L808,218 L770,228 L732,210 L702,226 L670,206 L632,188 L595,165 L580,126 Z',
-  // Japan
-  'M866,142 L884,132 L890,156 L872,172 Z',
-  // Indonesia / SE Asia islands
-  'M778,242 L828,248 L848,266 L802,270 L772,256 Z',
-  // Australia
-  'M798,308 L868,300 L908,330 L898,376 L852,390 L806,374 L788,338 Z',
-  // New Zealand
-  'M922,388 L938,382 L934,408 L918,414 Z'
-];
+// Interactive dark-mode World Map powered by self-hosted Leaflet 1.9.4 + CartoDB Dark Matter tiles.
+let playarrActiveMap = null;
 
 (function () {
   const regionNames = (typeof Intl !== 'undefined' && Intl.DisplayNames)
@@ -86,52 +62,108 @@ const PLAYARR_WORLD_PATHS = [
     return n;
   }
 
-  function buildWorldMap(pins, onSelect) {
+  function buildWorldMap(pins, onSelect, formatSize) {
+    if (playarrActiveMap) {
+      try { playarrActiveMap.remove(); } catch {}
+      playarrActiveMap = null;
+    }
     const wrap = document.createElement('div');
     wrap.className = 'world-map-wrap';
-    const svg = svgEl('svg', { viewBox: '0 0 1000 500', class: 'world-map-svg', role: 'img', 'aria-label': 'World client connections map' });
+    const canvas = document.createElement('div');
+    canvas.className = 'world-map-leaflet';
+    wrap.append(canvas);
 
-    // Background + subtle graticule lines
-    svg.append(svgEl('rect', { x: 0, y: 0, width: 1000, height: 500, rx: 10, fill: '#0b1220' }));
-    for (let x = 100; x < 1000; x += 100) {
-      svg.append(svgEl('line', { x1: x, y1: 0, x2: x, y2: 500, stroke: 'rgba(148,163,184,0.08)', 'stroke-width': 1 }));
-    }
-    for (let y = 100; y < 500; y += 100) {
-      svg.append(svgEl('line', { x1: 0, y1: y, x2: 1000, y2: y, stroke: 'rgba(148,163,184,0.08)', 'stroke-width': 1 }));
-    }
-    // Equator
-    svg.append(svgEl('line', { x1: 0, y1: 250, x2: 1000, y2: 250, stroke: 'rgba(56,189,248,0.12)', 'stroke-dasharray': '4 4', 'stroke-width': 1 }));
-
-    // Continents
-    for (const d of PLAYARR_WORLD_PATHS) {
-      svg.append(svgEl('path', {
-        d,
-        fill: '#1e293b',
-        stroke: 'rgba(148,163,184,0.28)',
-        'stroke-width': 1.2,
-        'stroke-linejoin': 'round'
-      }));
+    if (typeof window.L === 'undefined') {
+      const msg = document.createElement('div');
+      msg.style.padding = '24px';
+      msg.className = 'muted';
+      msg.textContent = 'Leaflet map library failed to load. Hard-refresh (Ctrl+F5).';
+      wrap.append(msg);
+      return wrap;
     }
 
-    // Pins
-    for (const pin of (pins || [])) {
-      const x = Math.max(8, Math.min(992, ((pin.lon + 180) / 360) * 1000));
-      const y = Math.max(8, Math.min(492, ((90 - pin.lat) / 180) * 500));
-      const color = pin.online ? '#22c55e' : (pin.is_ps4_app ? '#38bdf8' : '#a78bfa');
-      const r = Math.min(13, Math.max(5, 5 + Math.log2((pin.downloads || 0) + 1) * 1.6));
+    setTimeout(() => {
+      if (!canvas.isConnected) return;
+      const map = window.L.map(canvas, {
+        center: [30, 12],
+        zoom: 2,
+        minZoom: 2,
+        maxZoom: 18,
+        worldCopyJump: true,
+        scrollWheelZoom: true
+      });
+      playarrActiveMap = map;
 
-      const g = svgEl('g', { class: 'map-pin', style: 'cursor:pointer' });
-      const title = svgEl('title');
-      const loc = [pin.city, countryName(pin.country)].filter(Boolean).join(', ');
-      title.textContent = `${pin.alias ? pin.alias + ' — ' : ''}${pin.ip} · ${loc}${pin.isp ? ' · ' + pin.isp : ''} · ${pin.downloads || 0} download(s)`;
-      g.append(title);
-      g.append(svgEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: (r + 5).toFixed(1), fill: color, opacity: pin.online ? 0.28 : 0.14 }));
-      g.append(svgEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(1), fill: color, stroke: '#0b1220', 'stroke-width': 1.5 }));
-      g.addEventListener('click', () => { if (onSelect) onSelect(pin); });
-      svg.append(g);
-    }
+      window.L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19
+      }).addTo(map);
 
-    wrap.append(svg);
+      const latLngs = [];
+      for (const pin of (pins || [])) {
+        if (!Number.isFinite(pin.lat) || !Number.isFinite(pin.lon)) continue;
+        const ll = [pin.lat, pin.lon];
+        latLngs.push(ll);
+        const color = pin.online ? '#22c55e' : (pin.is_ps4_app ? '#38bdf8' : '#a78bfa');
+        const radius = Math.min(14, Math.max(7, 6 + Math.log2((pin.downloads || 0) + 1) * 1.8));
+
+        // Soft outer glow halo
+        window.L.circleMarker(ll, {
+          radius: radius + 6,
+          color: color,
+          weight: 0,
+          fillColor: color,
+          fillOpacity: pin.online ? 0.28 : 0.14,
+          interactive: false
+        }).addTo(map);
+
+        const marker = window.L.circleMarker(ll, {
+          radius,
+          color: '#0b1220',
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.95
+        }).addTo(map);
+
+        const pop = document.createElement('div');
+        const title = document.createElement('div');
+        title.style.display = 'flex';
+        title.style.alignItems = 'center';
+        title.style.gap = '6px';
+        title.style.marginBottom = '4px';
+        const fb = flagImg(pin.country);
+        if (fb) title.append(fb);
+        const strong = document.createElement('strong');
+        strong.textContent = (pin.alias ? pin.alias + ' · ' : '') + pin.ip;
+        title.append(strong);
+        pop.append(title);
+
+        const loc = [pin.city, countryName(pin.country)].filter(Boolean).join(', ');
+        const info = document.createElement('div');
+        info.style.opacity = '0.85';
+        info.textContent = `${loc}${pin.isp ? ' · ' + pin.isp : ''}`;
+        pop.append(info);
+
+        const stats = document.createElement('div');
+        stats.style.marginTop = '4px';
+        stats.style.fontSize = '11.5px';
+        stats.style.opacity = '0.75';
+        stats.textContent = `${pin.online ? '🟢 Online · ' : ''}${pin.downloads || 0} download(s) · ${formatSize(pin.bytes || 0)} · ${relTime(pin.last_seen)}`;
+        pop.append(stats);
+
+        marker.bindPopup(pop);
+        marker.on('click', () => { if (onSelect) onSelect(pin); });
+      }
+
+      if (latLngs.length === 1) {
+        map.setView(latLngs[0], 6);
+      } else if (latLngs.length > 1) {
+        map.fitBounds(window.L.latLngBounds(latLngs), { padding: [50, 50], maxZoom: 7 });
+      }
+      setTimeout(() => { try { map.invalidateSize(); } catch {} }, 120);
+    }, 20);
+
     return wrap;
   }
 
@@ -245,7 +277,7 @@ const PLAYARR_WORLD_PATHS = [
           el('strong', (pin.alias ? pin.alias + ' · ' : '') + pin.ip),
           document.createTextNode(` — ${[pin.city, countryName(pin.country)].filter(Boolean).join(', ')}${pin.isp ? ' · ' + pin.isp : ''} · ${pin.downloads || 0} download(s) · ${formatSize(pin.bytes || 0)} · last seen ${relTime(pin.last_seen)}`)
         );
-      }), mapDetail);
+      }, formatSize), mapDetail);
 
       // Traffic chart
       chartPanel.replaceChildren();
