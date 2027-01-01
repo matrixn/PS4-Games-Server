@@ -35,7 +35,8 @@
       relMirrored: 'Ready on this server',
       relGitHubOnly: 'GitHub download (mirror syncing)',
       relUnknown: 'Release info unavailable',
-      relDownloadLocal: '⬇ Download PKG from Server',
+      relDownloadLocal: '⬇ Download PKG (Self-Hosted)',
+      relDownloadBranded: '⬇ Download PKG (Pre-configured for this server)',
       relDownloadGH: 'Download from GitHub',
       relNotes: 'Release notes',
       relUpdated: 'Checked',
@@ -124,7 +125,8 @@
       relMirrored: 'Pregătit local pe server',
       relGitHubOnly: 'Descărcare GitHub (sincronizare în curs)',
       relUnknown: 'Informațiile release nu sunt disponibile',
-      relDownloadLocal: '⬇ Descarcă PKG de la noi',
+      relDownloadLocal: '⬇ Descarcă PKG (Pentru Self-Hosted)',
+      relDownloadBranded: '⬇ Descarcă PKG (Special pentru acest server)',
       relDownloadGH: 'Descarcă de pe GitHub',
       relNotes: 'Note de versiune',
       relUpdated: 'Verificat',
@@ -213,7 +215,8 @@
       relMirrored: 'Listo en este servidor',
       relGitHubOnly: 'Descarga desde GitHub',
       relUnknown: 'Información no disponible',
-      relDownloadLocal: '⬇ Descargar PKG desde el servidor',
+      relDownloadLocal: '⬇ Descargar PKG (Para Self-Hosted)',
+      relDownloadBranded: '⬇ Descargar PKG (Hecho para este servidor)',
       relDownloadGH: 'Descargar de GitHub',
       relNotes: 'Notas de la versión',
       relUpdated: 'Comprobado',
@@ -250,7 +253,8 @@
       relMirrored: 'Disponible sur ce serveur',
       relGitHubOnly: 'Téléchargement GitHub',
       relUnknown: 'Infos indisponibles',
-      relDownloadLocal: '⬇ Télécharger le PKG ici',
+      relDownloadLocal: '⬇ Télécharger PKG (Self-Hosted)',
+      relDownloadBranded: '⬇ Télécharger PKG (Spécial pour ce serveur)',
       relDownloadGH: 'Télécharger sur GitHub',
       relNotes: 'Notes de version',
       relUpdated: 'Vérifié',
@@ -287,7 +291,8 @@
       relMirrored: 'Lokal auf diesem Server bereit',
       relGitHubOnly: 'GitHub-Download',
       relUnknown: 'Release-Infos nicht verfügbar',
-      relDownloadLocal: '⬇ PKG vom Server laden',
+      relDownloadLocal: '⬇ PKG laden (Für Self-Hosted)',
+      relDownloadBranded: '⬇ PKG laden (Speziell für diesen Server)',
       relDownloadGH: 'Von GitHub laden',
       relNotes: 'Release-Hinweise',
       relUpdated: 'Geprüft',
@@ -324,7 +329,8 @@
       relMirrored: 'Pronto su questo server',
       relGitHubOnly: 'Download da GitHub',
       relUnknown: 'Informazioni non disponibili',
-      relDownloadLocal: '⬇ Scarica PKG dal server',
+      relDownloadLocal: '⬇ Scarica PKG (Per Self-Hosted)',
+      relDownloadBranded: '⬇ Scarica PKG (Creato per questo server)',
       relDownloadGH: 'Scarica da GitHub',
       relNotes: 'Note di rilascio',
       relUpdated: 'Verificato',
@@ -552,7 +558,7 @@
         relRight.append(dl);
       }
       if (releaseData && releaseData.branded_local_ready && releaseData.branded_download_url) {
-        const bdl = h('a', 'guide-dl-btn secondary', '⬇ Branded PKG (' + (releaseData.branded_asset_name || 'pre-configured') + ')');
+        const bdl = h('a', 'guide-dl-btn secondary', tr.relDownloadBranded || '⬇ Download PKG (Pre-configured for this server)');
         bdl.href = releaseData.branded_download_url;
         relRight.append(bdl);
       }

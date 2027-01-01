@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.58
+
+- Clarify the two PKG download button labels on `/guide` across all 6 languages: **Self-Hosted** for the clean PKG and **made specifically for this server** for the branded PKG.
+
 ## 0.2.57
 
 - Mirror **both** clean (`PS4Game_installer-*.pkg`) and branded (`*_branded.pkg`) client packages from GitHub Releases (`internal/server/client_release.go`).
