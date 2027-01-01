@@ -7,6 +7,7 @@
   <title>Playarr — Game Library Server</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/guide.js" defer></script>
+  <script src="/analytics.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -101,6 +102,14 @@
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15.5" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg>
           <span>Clients</span>
         </a>
+        <a href="/admin?tab=analytics" data-nav="analytics">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span>Analytics</span>
+        </a>
+        <a href="/admin?tab=downloads" data-nav="downloads">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Downloads</span>
+        </a>
         <a href="/admin?tab=logs" data-nav="logs">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           <span>Logs</span>
@@ -111,7 +120,7 @@
         </a>
       </nav>
       <div class="sidebar-footer">
-        <div class="sidebar-meta">Playarr v__PLAYARR_VERSION__ · GPLv2</div>
+        <div class="sidebar-meta">Playarr v__PLAYARR_VERSION__ (__PLAYARR_RELEASE_DATE__)</div>
         <div id="sidebar-online" class="presence-inline" title="Active in the last 5 minutes (web + PS4 app)">
           <span class="status-dot offline" id="sidebar-online-dot"></span>
           <span id="sidebar-online-text">0 online</span>
@@ -132,7 +141,7 @@
         <section id="content"></section>
       </main>
       <footer>
-        <a href="https://github.com/matrixn/PS4-Games-Server">Playarr</a> v__PLAYARR_VERSION__ · <span id="footer-online" class="presence-inline" title="Active in the last 5 minutes (web + PS4 app)"><span class="status-dot offline" id="footer-online-dot"></span><span id="footer-online-text">0 online</span></span> · <a href="/guide">Setup Guide (PS4 + GoldHEN)</a> · Licensed under <a href="https://github.com/matrixn/PS4-Games-Server/blob/main/LICENSE">GPLv2</a>.
+        <a href="https://github.com/matrixn/PS4-Games-Server" target="_blank" rel="noopener">Playarr</a> v__PLAYARR_VERSION__ (__PLAYARR_RELEASE_DATE__) · <span id="footer-online" class="presence-inline" title="Active in the last 5 minutes (web + PS4 app)"><span class="status-dot offline" id="footer-online-dot"></span><span id="footer-online-text">0 online</span></span> · <a href="https://github.com/matrixn/PS4-Games-Server" target="_blank" rel="noopener">GitHub Server</a> · <a href="https://github.com/matrixn/PS4-Games-Installer" target="_blank" rel="noopener">GitHub PS4 Client</a> · <a href="/guide">Setup Guide (PS4 + GoldHEN)</a> · <a href="https://github.com/matrixn/PS4-Games-Server/blob/main/LICENSE" target="_blank" rel="noopener">GPLv2</a>
       </footer>
     </div>
   </div>

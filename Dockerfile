@@ -7,7 +7,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /ps4-server ./cmd/ps4-server
+RUN RELEASE_DATE="$(date -u +%Y-%m-%d)" && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.releaseDate=$RELEASE_DATE" -o /ps4-server ./cmd/ps4-server
 
 # Prepare architecture-independent files on the builder's CPU. The target stage
 # executes no RUN commands, so amd64/arm64 image builds do not require emulation.

@@ -1190,6 +1190,7 @@ async function login(){
  const rName=field(regForm,'Display name','','text');rName.required=true;
  const rEmail=field(regForm,'Email address','','email');rEmail.required=true;rEmail.autocomplete='email';
  const rPass=field(regForm,'Password (min 12 chars)','','password');rPass.required=true;rPass.autocomplete='new-password';
+ const rInvite=field(regForm,'Invite code (optional)',qs.get('invite')||'','text');rInvite.placeholder='PLYR-XXXX-XXXX';
  regForm.append(regCap.box);
  const regBtn=el('button','Create Account','primary auth-submit');regBtn.type='submit';
  regForm.append(regBtn);
@@ -1198,6 +1199,7 @@ async function login(){
   try{
    const b=await api('auth/register','POST',{
     name:rName.value.trim(),email:rEmail.value.trim(),password:rPass.value,
+    invite_code:rInvite.value.trim(),
     captcha_id:regCap.getId(),captcha_answer:regCap.ans.value.trim()
    });
    csrf=b.csrf;
@@ -1218,7 +1220,7 @@ async function login(){
  }
  tabLogin.onclick=()=>switchTab('login');
  tabReg.onclick=()=>switchTab('register');
- if(qs.get('tab')==='register'&&showRegisterTab)switchTab('register');
+ if((qs.get('tab')==='register'||qs.has('invite'))&&showRegisterTab)switchTab('register');
  else await loginCap.refresh();
 
  card.append(loginForm,regForm);
@@ -1441,7 +1443,7 @@ function applyRoleChrome(session){
  scheduleSessionExpiry(session);
  renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
- for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','audit','clients','logs','users','settings-gear']){
+ for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','audit','clients','analytics','downloads','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;
  }
@@ -1763,11 +1765,20 @@ function securityFields(parent,c){
 async function admin(){
  const tab=new URLSearchParams(location.search).get('tab')||'status';
  setActiveNav(tab);
- const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',logs:'System Logs',users:'Users & Administrators'};
+ const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',analytics:'Analytics & World Map',downloads:'Global Download History',logs:'System Logs',users:'Users & Administrators'};
  heading.textContent=titles[tab]||'Settings';
  let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);applyRoleChrome(session);document.querySelector('#logout').hidden=false;
  if(session.user&&session.user.role&&session.user.role!=='admin'){
   content.append(el('div','Administrator access is required for this section.','panel error'));
+  return;
+ }
+
+ if(tab==='analytics'&&typeof window.playarrAnalyticsPage==='function'){
+  await window.playarrAnalyticsPage({content,api,el,button,formatSize,notify});
+  return;
+ }
+ if(tab==='downloads'&&typeof window.playarrDownloadsPage==='function'){
+  await window.playarrDownloadsPage({content,api,el,button,formatSize,notify});
   return;
  }
 
@@ -1801,10 +1812,14 @@ async function admin(){
    const u=cc.toUpperCase();
    try{return regionNames?regionNames.of(u)||u:u}catch{return u}
   };
-  const flagBadge=cc=>{
+  const flagBadge=(cc,cObj)=>{
    if(!cc||cc.length!==2)return null;
    const u=cc.toUpperCase(),l=cc.toLowerCase();
    const name=countryName(u);
+   const tipParts=[`${name} (${u})`];
+   if(cObj?.city)tipParts.push(cObj.city);
+   if(cObj?.isp)tipParts.push(cObj.isp);
+   const tip=tipParts.join(' · ');
    const img=document.createElement('img');
    img.src=`https://flagcdn.com/w20/${l}.png`;
    img.srcset=`https://flagcdn.com/w40/${l}.png 2x`;
@@ -1813,10 +1828,10 @@ async function admin(){
    img.height=15;
    img.loading='lazy';
    img.className='flag-img';
-   img.title=`${name} (${u})`;
+   img.title=tip;
    img.onerror=()=>{
     const fb=el('span',u,'chip');
-    fb.title=`${name} (${u})`;
+    fb.title=tip;
     img.replaceWith(fb);
    };
    return img;
@@ -1907,6 +1922,8 @@ async function admin(){
    bodyWrap.append(kpis);
    const metaLines=[];
    if(c.user_name||c.user_email)metaLines.push(`User: ${c.user_name||''}${c.user_email?' <'+c.user_email+'>':''}`);
+   if(c.alias)metaLines.push(`Alias: ${c.alias}`);
+   if(c.city||c.isp)metaLines.push(`Location: ${[c.city,countryName(c.country),c.isp].filter(Boolean).join(' · ')}`);
    if(c.device_name||c.device_id)metaLines.push(`Console: ${c.device_name||'PS4'}${c.device_id?' ('+c.device_id+')':''}${c.firmware?' · FW '+c.firmware:''}${c.app_version?' · '+c.app_version:''}`);
    if(c.user_agent)metaLines.push(`Agent: ${c.user_agent}`);
    if(c.last_path)metaLines.push(`Last path: ${c.last_path}`);
@@ -2014,15 +2031,32 @@ async function admin(){
     ipBtn.title='Click to view downloaded games & details';
     ipBtn.onclick=()=>openIPDetails(c);
     ipRow.append(dot,clientTypeIcon(c),ipBtn);
+    if(c.alias)ipRow.append(el('span',c.alias,'alias-chip'));
+    const editAlias=el('button','✎','edit-ico-btn');
+    editAlias.type='button';
+    editAlias.title=c.alias?'Edit alias':'Add alias / label';
+    editAlias.onclick=async()=>{
+     const next=prompt(`Label / alias for IP ${c.ip} (leave empty to clear):`,c.alias||'');
+     if(next===null)return;
+     await api('clients/alias','PUT',{ip:c.ip,alias:next.trim()});
+     notify(next.trim()?`Saved alias "${next.trim()}" for ${c.ip}`:`Cleared alias for ${c.ip}`);
+     await loadClients();
+    };
+    ipRow.append(editAlias);
     if(c.lan){
      const lan=el('span','LAN','chip');lan.title='Local network IP (private LAN)';ipRow.append(lan);
     }else if(c.country){
-     const fb=flagBadge(c.country);if(fb)ipRow.append(fb);
+     const fb=flagBadge(c.country,c);if(fb)ipRow.append(fb);
     }else{
      const wan=el('span','WAN','chip');wan.title='Public internet IP (country not resolved yet)';ipRow.append(wan);
     }
     ipRow.append(copyIP(c.ip));
     tdIP.append(ipRow);
+    if(c.city||c.isp){
+     const loc=el('div',[c.city,c.isp].filter(Boolean).join(' · '),'muted');
+     loc.style.fontSize='11px';loc.style.maxWidth='240px';loc.style.overflow='hidden';loc.style.textOverflow='ellipsis';loc.style.whiteSpace='nowrap';
+     tdIP.append(loc);
+    }
     if(c.user_agent){
      const ua=el('div',c.user_agent,'muted');ua.style.fontSize='11px';ua.style.maxWidth='210px';ua.style.overflow='hidden';ua.style.textOverflow='ellipsis';ua.style.whiteSpace='nowrap';ua.title=c.user_agent;
      tdIP.append(ua);
@@ -2230,13 +2264,18 @@ async function admin(){
   liveChk.onchange=()=>{autoLive=liveChk.checked;if(autoLive)loadClients();else if(liveTimer){clearTimeout(liveTimer);liveTimer=null}};
   liveLbl.append(liveChk,document.createTextNode('Live refresh'));
   const refreshBtn=button('Refresh',loadClients,'primary');
+  const geoBtn=button('Retry Geo-IP',async()=>{
+   const r=await api('clients/geo-refresh','POST',{});
+   notify(`Queued ${r.queued||0} WAN IP(s) for Geo-IP refresh.`);
+   setTimeout(loadClients,2500);
+  });
   const clearBtn=button('Clear History',async()=>{
    if(!confirm('Clear all recorded client IP history?'))return;
    await api('clients?all=1','DELETE');
    notify('Connection history cleared.');
    await loadClients();
   });
-  top.append(viewSel,filterSel,search,liveLbl,refreshBtn,clearBtn);
+  top.append(viewSel,filterSel,search,liveLbl,geoBtn,refreshBtn,clearBtn);
   content.append(top,kpiWrap,activeWrap,body);
   await loadClients();
   return;
@@ -2443,8 +2482,45 @@ async function admin(){
     await loadUsersTable();
    }catch(err){notify(err.message,true)}
   };
-  content.append(addPanel,listPanel);
+  const invPanel=el('div',undefined,'panel');invPanel.style.marginTop='16px';
+  invPanel.append(el('h2','Invite Share Codes'),el('p','Optional registration share codes with expiry and usage tracking.','muted'));
+  const invRow=el('div',undefined,'row');invRow.style.gap='8px';invRow.style.flexWrap='wrap';invRow.style.marginBottom='12px';
+  const invNote=el('input');invNote.type='text';invNote.placeholder='Note (e.g. Friend PS4)';
+  const invTTL=el('input');invTTL.type='number';invTTL.value='24';invTTL.min='1';invTTL.max='720';invTTL.style.width='90px';invTTL.title='Expiry hours';
+  const invUses=el('input');invUses.type='number';invUses.value='1';invUses.min='1';invUses.max='100';invUses.style.width='80px';invUses.title='Max uses';
+  const invHost=el('div');
+  async function loadInvites(){
+   const list=await api('invites');
+   invHost.replaceChildren();
+   if(!list.length){invHost.append(el('p','No invite codes generated yet.','muted'));return}
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>Code</th><th>Note</th><th>Uses</th><th>Expires</th><th></th></tr></thead>';
+   const tb=el('tbody');
+   for(const inv of list){
+    const tr=el('tr');
+    const tdC=el('td');tdC.append(el('code',inv.code));
+    const link=`${location.origin}/login?tab=register&invite=${encodeURIComponent(inv.code)}`;
+    const tdActs=el('td');tdActs.style.display='flex';tdActs.style.gap='6px';tdActs.style.alignItems='center';
+    tdActs.append(
+     button('Copy Code',async()=>{try{await navigator.clipboard.writeText(inv.code);notify('Copied '+inv.code)}catch{}},'icon-btn'),
+     button('Copy Link',async()=>{try{await navigator.clipboard.writeText(link);notify('Copied invite link')}catch{}},'icon-btn')
+    );
+    const del=el('button','×','remove-x-btn');del.type='button';del.title='Revoke invite code';
+    del.onclick=async()=>{await api('invites?code='+encodeURIComponent(inv.code),'DELETE');notify('Revoked '+inv.code);await loadInvites()};
+    tdActs.append(del);
+    tr.append(tdC,el('td',inv.note||'—'),el('td',`${inv.used_count||0} / ${inv.max_uses||1}`),el('td',inv.expires_at?new Date(inv.expires_at).toLocaleString():'Never'),tdActs);
+    tb.append(tr);
+   }
+   tbl.append(tb);invHost.append(tbl);
+  }
+  invRow.append(invNote,invTTL,el('span','h','muted'),invUses,el('span','uses','muted'),button('+ Generate Code',async()=>{
+   const created=await api('invites','POST',{note:invNote.value.trim(),ttl_hours:Number(invTTL.value)||24,max_uses:Number(invUses.value)||1});
+   invNote.value='';notify('Generated invite code '+created.code);await loadInvites();
+  },'primary'));
+  invPanel.append(invRow,invHost);
+  content.append(addPanel,listPanel,invPanel);
   await loadUsersTable();
+  await loadInvites();
   return;
  }
 
@@ -2708,6 +2784,9 @@ async function admin(){
    const evErr=field(evRow,'System / client errors',Boolean(em.notify_errors),'checkbox');
    const evDaily=field(evRow,'Daily digest',Boolean(em.notify_daily_digest),'checkbox');
    const evWeekly=field(evRow,'Weekly digest (Saturday)',Boolean(em.notify_weekly_digest),'checkbox');
+   const evCountry=field(evRow,'New country connected',Boolean(em.notify_new_country),'checkbox');
+   const evAnonDl=field(evRow,'Anonymous package download',Boolean(em.notify_anon_download),'checkbox');
+   const trafLim=field(emPanel,'Daily traffic alert threshold (GB, 0 = disabled)',em.daily_traffic_alert_gb??0,'number','Sends one admin email per day when UTC download traffic exceeds this limit.');
    const tplRow=el('div',undefined,'row');tplRow.style.marginTop='12px';
    const tplLbl=el('label','Test / Preview template');const tplSel=el('select');
    for(const [v,lbl] of [['activation','Account Activation (with code & link)'],['daily_digest','Daily Digest (with charts)'],['weekly_digest','Weekly Digest — Saturday (with 7-day chart)'],['new_user','New User Registered'],['console_paired','Console Activated (with summary)'],['error_alert','System / Client Error Alert'],['test','Simple Test Email']]){
@@ -2717,7 +2796,7 @@ async function admin(){
    const emActs=el('div',undefined,'row');emActs.style.marginTop='10px';
    emActs.append(
     button('Save Email Settings',async()=>{
-     await api('email','PUT',{enabled:emEn.checked,mode:modeSel.value,sender_name:emName.value.trim(),sender_email:sUser.value.trim(),admin_recipients:emTo.value.trim(),smtp_host:sHost.value.trim(),smtp_port:Number(sPort.value)||587,smtp_user:sUser.value.trim(),smtp_password:sPass.value,notify_console_paired:evPair.checked,notify_save_backup:evSave.checked,notify_new_user:evUser.checked,notify_errors:evErr.checked,notify_daily_digest:evDaily.checked,notify_weekly_digest:evWeekly.checked,digest_hour_utc:Math.max(0,Math.min(23,Number(digestHr.value)||20))});
+     await api('email','PUT',{enabled:emEn.checked,mode:modeSel.value,sender_name:emName.value.trim(),sender_email:sUser.value.trim(),admin_recipients:emTo.value.trim(),smtp_host:sHost.value.trim(),smtp_port:Number(sPort.value)||587,smtp_user:sUser.value.trim(),smtp_password:sPass.value,notify_console_paired:evPair.checked,notify_save_backup:evSave.checked,notify_new_user:evUser.checked,notify_errors:evErr.checked,notify_daily_digest:evDaily.checked,notify_weekly_digest:evWeekly.checked,notify_new_country:evCountry.checked,notify_anon_download:evAnonDl.checked,daily_traffic_alert_gb:Math.max(0,Number(trafLim.value)||0),digest_hour_utc:Math.max(0,Math.min(23,Number(digestHr.value)||20))});
      notify('Email notification settings saved.');
     },'primary'),
     button('Preview Design',async()=>{
@@ -2741,7 +2820,7 @@ async function admin(){
     })
    );
    tplRow.append(tplLbl);
-   emPanel.append(gBox,sBox,emName,emTo,digestHr,evRow,tplRow,emActs);
+   emPanel.append(gBox,sBox,emName,emTo,digestHr,trafLim,evRow,tplRow,emActs);
   }).catch(()=>{});
   content.append(emPanel);
  }

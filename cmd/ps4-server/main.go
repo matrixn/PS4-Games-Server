@@ -25,9 +25,13 @@ import (
 )
 
 var version = "0.2.1"
+var releaseDate = ""
 
 func main() {
 	server.Version = version
+	if releaseDate != "" {
+		server.ReleaseDate = releaseDate
+	}
 	if e := entry(); e != nil {
 		fmt.Fprintln(os.Stderr, "Error:", e)
 		os.Exit(1)

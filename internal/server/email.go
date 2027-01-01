@@ -24,25 +24,30 @@ import (
 )
 
 type EmailConfig struct {
-	Enabled             bool   `json:"enabled"`
-	Mode                string `json:"mode"` // "gmail_oauth" | "smtp"
-	SenderName          string `json:"sender_name,omitempty"`
-	SenderEmail         string `json:"sender_email,omitempty"`
-	AdminRecipients     string `json:"admin_recipients,omitempty"`
-	GmailRefreshToken   string `json:"gmail_refresh_token,omitempty"`
-	SMTPHost            string `json:"smtp_host,omitempty"`
-	SMTPPort            int    `json:"smtp_port,omitempty"`
-	SMTPUser            string `json:"smtp_user,omitempty"`
-	SMTPPassword        string `json:"smtp_password,omitempty"`
-	NotifyConsolePaired bool   `json:"notify_console_paired"`
-	NotifySaveBackup    bool   `json:"notify_save_backup"`
-	NotifyNewUser       bool   `json:"notify_new_user"`
-	NotifyErrors        bool   `json:"notify_errors"`
-	NotifyDailyDigest   bool   `json:"notify_daily_digest"`
-	NotifyWeeklyDigest  bool   `json:"notify_weekly_digest"`
-	DigestHourUTC       int    `json:"digest_hour_utc"`
-	LastDailySent       string `json:"last_daily_sent,omitempty"`
-	LastWeeklySent      string `json:"last_weekly_sent,omitempty"`
+	Enabled              bool     `json:"enabled"`
+	Mode                 string   `json:"mode"` // "gmail_oauth" | "smtp"
+	SenderName           string   `json:"sender_name,omitempty"`
+	SenderEmail          string   `json:"sender_email,omitempty"`
+	AdminRecipients      string   `json:"admin_recipients,omitempty"`
+	GmailRefreshToken    string   `json:"gmail_refresh_token,omitempty"`
+	SMTPHost             string   `json:"smtp_host,omitempty"`
+	SMTPPort             int      `json:"smtp_port,omitempty"`
+	SMTPUser             string   `json:"smtp_user,omitempty"`
+	SMTPPassword         string   `json:"smtp_password,omitempty"`
+	NotifyConsolePaired  bool     `json:"notify_console_paired"`
+	NotifySaveBackup     bool     `json:"notify_save_backup"`
+	NotifyNewUser        bool     `json:"notify_new_user"`
+	NotifyErrors         bool     `json:"notify_errors"`
+	NotifyDailyDigest    bool     `json:"notify_daily_digest"`
+	NotifyWeeklyDigest   bool     `json:"notify_weekly_digest"`
+	NotifyNewCountry     bool     `json:"notify_new_country"`
+	NotifyAnonDownload   bool     `json:"notify_anon_download"`
+	DailyTrafficAlertGB  int      `json:"daily_traffic_alert_gb"`
+	AlertedCountries     []string `json:"alerted_countries,omitempty"`
+	LastTrafficAlertDate string   `json:"last_traffic_alert_date,omitempty"`
+	DigestHourUTC        int      `json:"digest_hour_utc"`
+	LastDailySent        string   `json:"last_daily_sent,omitempty"`
+	LastWeeklySent       string   `json:"last_weekly_sent,omitempty"`
 }
 
 var (
@@ -145,27 +150,30 @@ func formatFromHeader(name, email string) string {
 
 func redactedEmailConfig(ec EmailConfig, redirectURL string, googleReady bool) map[string]any {
 	return map[string]any{
-		"enabled":               ec.Enabled,
-		"mode":                  ec.Mode,
-		"sender_name":           ec.SenderName,
-		"sender_email":          ec.SenderEmail,
-		"admin_recipients":      ec.AdminRecipients,
-		"gmail_connected":       ec.GmailRefreshToken != "",
-		"google_oauth_ready":    googleReady,
-		"google_redirect_url":   redirectURL,
-		"smtp_host":             ec.SMTPHost,
-		"smtp_port":             ec.SMTPPort,
-		"smtp_user":             ec.SMTPUser,
-		"smtp_password_set":     ec.SMTPPassword != "",
-		"notify_console_paired": ec.NotifyConsolePaired,
-		"notify_save_backup":    ec.NotifySaveBackup,
-		"notify_new_user":       ec.NotifyNewUser,
-		"notify_errors":         ec.NotifyErrors,
-		"notify_daily_digest":   ec.NotifyDailyDigest,
-		"notify_weekly_digest":  ec.NotifyWeeklyDigest,
-		"digest_hour_utc":       ec.DigestHourUTC,
-		"last_daily_sent":       ec.LastDailySent,
-		"last_weekly_sent":      ec.LastWeeklySent,
+		"enabled":                ec.Enabled,
+		"mode":                   ec.Mode,
+		"sender_name":            ec.SenderName,
+		"sender_email":           ec.SenderEmail,
+		"admin_recipients":       ec.AdminRecipients,
+		"gmail_connected":        ec.GmailRefreshToken != "",
+		"google_oauth_ready":     googleReady,
+		"google_redirect_url":    redirectURL,
+		"smtp_host":              ec.SMTPHost,
+		"smtp_port":              ec.SMTPPort,
+		"smtp_user":              ec.SMTPUser,
+		"smtp_password_set":      ec.SMTPPassword != "",
+		"notify_console_paired":  ec.NotifyConsolePaired,
+		"notify_save_backup":     ec.NotifySaveBackup,
+		"notify_new_user":        ec.NotifyNewUser,
+		"notify_errors":          ec.NotifyErrors,
+		"notify_daily_digest":    ec.NotifyDailyDigest,
+		"notify_weekly_digest":   ec.NotifyWeeklyDigest,
+		"notify_new_country":     ec.NotifyNewCountry,
+		"notify_anon_download":   ec.NotifyAnonDownload,
+		"daily_traffic_alert_gb": ec.DailyTrafficAlertGB,
+		"digest_hour_utc":        ec.DigestHourUTC,
+		"last_daily_sent":        ec.LastDailySent,
+		"last_weekly_sent":       ec.LastWeeklySent,
 	}
 }
 
@@ -197,6 +205,9 @@ func (a *App) emailAPI(w http.ResponseWriter, r *http.Request) {
 		NotifyErrors        bool   `json:"notify_errors"`
 		NotifyDailyDigest   bool   `json:"notify_daily_digest"`
 		NotifyWeeklyDigest  bool   `json:"notify_weekly_digest"`
+		NotifyNewCountry    bool   `json:"notify_new_country"`
+		NotifyAnonDownload  bool   `json:"notify_anon_download"`
+		DailyTrafficAlertGB int    `json:"daily_traffic_alert_gb"`
 		DigestHourUTC       int    `json:"digest_hour_utc"`
 	}
 	if !decode(w, r, &b) {
@@ -228,6 +239,11 @@ func (a *App) emailAPI(w http.ResponseWriter, r *http.Request) {
 	ec.NotifyErrors = b.NotifyErrors
 	ec.NotifyDailyDigest = b.NotifyDailyDigest
 	ec.NotifyWeeklyDigest = b.NotifyWeeklyDigest
+	ec.NotifyNewCountry = b.NotifyNewCountry
+	ec.NotifyAnonDownload = b.NotifyAnonDownload
+	if b.DailyTrafficAlertGB >= 0 && b.DailyTrafficAlertGB <= 100000 {
+		ec.DailyTrafficAlertGB = b.DailyTrafficAlertGB
+	}
 	if b.DigestHourUTC >= 0 && b.DigestHourUTC <= 23 {
 		ec.DigestHourUTC = b.DigestHourUTC
 	}
@@ -765,4 +781,122 @@ func (a *App) clientErrorReport(w http.ResponseWriter, r *http.Request) {
 	a.notifyErrorAlert(src, title, b.Message, b.Stack)
 	a.Engine().Log(fmt.Sprintf("[%s] %s: %s", src, title, b.Message))
 	jsonOut(w, 200, map[string]string{"status": "recorded"})
+}
+
+func (a *App) notifyNewCountryEmail(cc, countryName, city, isp, ip string) {
+	if cc == "" {
+		return
+	}
+	go func() {
+		ec := a.loadEmailConfig()
+		if !ec.Enabled || !ec.NotifyNewCountry {
+			return
+		}
+		adminTo := a.effectiveAdminRecipients(ec)
+		if adminTo == "" {
+			return
+		}
+		for _, prev := range ec.AlertedCountries {
+			if strings.EqualFold(prev, cc) {
+				return
+			}
+		}
+		ec.AlertedCountries = append(ec.AlertedCountries, strings.ToUpper(cc))
+		_ = a.saveEmailConfig(ec)
+		label := strings.ToUpper(cc)
+		if countryName != "" {
+			label = countryName + " (" + strings.ToUpper(cc) + ")"
+		}
+		loc := label
+		if city != "" {
+			loc += " · " + city
+		}
+		if isp != "" {
+			loc += " · " + isp
+		}
+		subj := fmt.Sprintf("Playarr Alert — New Country Connected: %s", label)
+		txt := fmt.Sprintf("A client from a new country connected to your Playarr server.\nCountry/Location: %s\nIP: %s\n", loc, ip)
+		htmlBody := fmt.Sprintf(`<div style="font-family:system-ui,sans-serif;background:#0b1120;color:#e2e8f0;padding:24px;border-radius:12px"><h2 style="margin:0 0 12px;color:#38bdf8">New Country Connected</h2><p><strong>Location:</strong> %s</p><p><strong>IP:</strong> <code>%s</code></p></div>`, html.EscapeString(loc), html.EscapeString(ip))
+		if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (new_country -> admin): " + err.Error())
+		}
+	}()
+}
+
+func (a *App) notifyAnonDownloadEmail(ip, cc, city, isp, title, titleID, version string, bytesSent, avgBps int64) {
+	go func() {
+		ec := a.loadEmailConfig()
+		if !ec.Enabled || !ec.NotifyAnonDownload {
+			return
+		}
+		adminTo := a.effectiveAdminRecipients(ec)
+		if adminTo == "" {
+			return
+		}
+		key := "anon_dl|" + ip + "|" + titleID + "|" + title
+		errAlertMu.Lock()
+		if last, ok := errAlertLast[key]; ok && time.Since(last) < 10*time.Minute {
+			errAlertMu.Unlock()
+			return
+		}
+		errAlertLast[key] = time.Now()
+		errAlertMu.Unlock()
+
+		loc := ip
+		if cc != "" {
+			loc += " (" + cc
+			if city != "" {
+				loc += ", " + city
+			}
+			loc += ")"
+		}
+		if isp != "" {
+			loc += " · " + isp
+		}
+		pkgLabel := title
+		if pkgLabel == "" {
+			pkgLabel = titleID
+		}
+		if version != "" {
+			pkgLabel += " v" + version
+		}
+		spd := fmt.Sprintf("%.1f MB/s", float64(avgBps)/(1024*1024))
+		subj := fmt.Sprintf("Playarr Alert — Anonymous Download: %s", pkgLabel)
+		txt := fmt.Sprintf("An unlinked/anonymous client downloaded a package.\nGame: %s (%s)\nSize: %s (avg %s)\nClient: %s\n", pkgLabel, titleID, fmtHumanBytes(bytesSent), spd, loc)
+		htmlBody := fmt.Sprintf(`<div style="font-family:system-ui,sans-serif;background:#0b1120;color:#e2e8f0;padding:24px;border-radius:12px"><h2 style="margin:0 0 12px;color:#fbbf24">Anonymous Package Download</h2><p><strong>Package:</strong> %s %s</p><p><strong>Transferred:</strong> %s (%s)</p><p><strong>Client:</strong> %s</p></div>`,
+			html.EscapeString(pkgLabel), html.EscapeString(titleID), html.EscapeString(fmtHumanBytes(bytesSent)), html.EscapeString(spd), html.EscapeString(loc))
+		if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (anon_download -> admin): " + err.Error())
+		}
+	}()
+}
+
+func (a *App) checkTrafficThresholdAlert(todayBytes int64) {
+	go func() {
+		ec := a.loadEmailConfig()
+		if !ec.Enabled || ec.DailyTrafficAlertGB <= 0 {
+			return
+		}
+		threshold := int64(ec.DailyTrafficAlertGB) * 1024 * 1024 * 1024
+		if todayBytes < threshold {
+			return
+		}
+		dayKey := time.Now().UTC().Format("2006-01-02")
+		if ec.LastTrafficAlertDate == dayKey {
+			return
+		}
+		adminTo := a.effectiveAdminRecipients(ec)
+		if adminTo == "" {
+			return
+		}
+		ec.LastTrafficAlertDate = dayKey
+		_ = a.saveEmailConfig(ec)
+		subj := fmt.Sprintf("Playarr Alert — Daily Traffic Exceeded %d GB", ec.DailyTrafficAlertGB)
+		txt := fmt.Sprintf("Today's download traffic (%s UTC) reached %s, exceeding your configured threshold of %d GB.\n", dayKey, fmtHumanBytes(todayBytes), ec.DailyTrafficAlertGB)
+		htmlBody := fmt.Sprintf(`<div style="font-family:system-ui,sans-serif;background:#0b1120;color:#e2e8f0;padding:24px;border-radius:12px"><h2 style="margin:0 0 12px;color:#f87171">Daily Traffic Threshold Exceeded</h2><p><strong>Date (UTC):</strong> %s</p><p><strong>Traffic today:</strong> %s (limit: %d GB)</p></div>`,
+			html.EscapeString(dayKey), html.EscapeString(fmtHumanBytes(todayBytes)), ec.DailyTrafficAlertGB)
+		if err := a.sendEmailHTML(adminTo, subj, txt, htmlBody); err != nil {
+			a.Engine().Log("Email FAILED (traffic_threshold -> admin): " + err.Error())
+		}
+	}()
 }

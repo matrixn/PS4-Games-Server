@@ -58,6 +58,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/scanner/scanner.go`
 - `internal/scanner/scanner_test.go`
 - `internal/scanner/testdata/catalog.golden.json`
+- `internal/server/analytics.go`
 - `internal/server/audit.go`
 - `internal/server/audit_test.go`
 - `internal/server/captcha.go`
@@ -70,8 +71,12 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/email_test.go`
 - `internal/server/exclusions_test.go`
 - `internal/server/favorites_test.go`
+- `internal/server/features_test.go`
+- `internal/server/geoip.go`
+- `internal/server/invites.go`
 - `internal/server/server.go`
 - `internal/server/server_test.go`
+- `internal/server/ui/analytics.js`
 - `internal/server/ui/app.js`
 - `internal/server/ui/fallback.png`
 - `internal/server/ui/fallback.svg`

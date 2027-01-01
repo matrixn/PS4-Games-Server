@@ -352,6 +352,7 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 		Email         string `json:"email"`
 		Name          string `json:"name"`
 		Password      string `json:"password"`
+		InviteCode    string `json:"invite_code"`
 		CaptchaID     string `json:"captcha_id"`
 		CaptchaAnswer string `json:"captcha_answer"`
 	}
@@ -370,6 +371,10 @@ func (a *App) registerUser(w http.ResponseWriter, r *http.Request) {
 	hash, err := config.Hash(b.Password)
 	if err != nil {
 		fail(w, 400, err.Error())
+		return
+	}
+	if ok, msg := a.validateAndConsumeInvite(b.InviteCode, email); !ok {
+		fail(w, 400, msg)
 		return
 	}
 	a.mu.Lock()

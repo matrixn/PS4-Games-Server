@@ -644,46 +644,6 @@ func publicClientIP(r *http.Request) string {
 	return ""
 }
 
-func lookupIPCountry(ctx context.Context, ip string) string {
-	if ip == "" {
-		return ""
-	}
-	now := time.Now()
-	geoMu.Lock()
-	if ent, ok := geoCache[ip]; ok && now.Before(ent.Expires) {
-		geoMu.Unlock()
-		return ent.Country
-	}
-	geoMu.Unlock()
-
-	lctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(lctx, "GET", "http://ip-api.com/json/"+url.PathEscape(ip)+"?fields=status,countryCode", nil)
-	if err != nil {
-		return ""
-	}
-	resp, err := (&http.Client{Timeout: 1500 * time.Millisecond}).Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Status      string `json:"status"`
-		CountryCode string `json:"countryCode"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out); err != nil || out.Status != "success" {
-		return ""
-	}
-	cc := strings.ToUpper(strings.TrimSpace(out.CountryCode))
-	geoMu.Lock()
-	if len(geoCache) > 2048 {
-		geoCache = map[string]geoCacheEntry{}
-	}
-	geoCache[ip] = geoCacheEntry{Country: cc, Expires: now.Add(geoCacheTTL)}
-	geoMu.Unlock()
-	return cc
-}
-
 func (a *App) guideLangAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		fail(w, 405, "GET required")

@@ -459,6 +459,20 @@ footer { max-width: none; width: 100%; margin: 0; padding: 16px 36px; font-size:
 .confirm-box { padding: 4px 18px 18px; }
 .danger-btn { background: rgba(220,38,38,0.85); color: #fff; border-color: rgba(248,113,113,0.5); }
 .danger-btn:hover { background: #dc2626; }
+.alias-chip { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600; background: rgba(167,139,250,0.18); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.4); }
+.edit-ico-btn { background: transparent; border: 1px solid rgba(148,163,184,0.28); color: #94a3b8; width: 24px; height: 24px; border-radius: 5px; padding: 0; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.edit-ico-btn:hover { background: rgba(148,163,184,0.18); color: #e2e8f0; }
+.world-map-wrap { width: 100%; overflow: hidden; border-radius: 10px; border: 1px solid var(--line); background: #0b1220; }
+.world-map-svg { width: 100%; height: auto; display: block; }
+.chart-svg { width: 100%; height: auto; display: block; margin-top: 8px; }
+.analytics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.bar-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.bar-row { display: flex; flex-direction: column; gap: 4px; }
+.bar-label { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; }
+.bar-track { height: 8px; border-radius: 4px; background: rgba(148,163,184,0.14); overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 4px; background: #38bdf8; }
+.button-link { display: inline-flex; align-items: center; padding: 7px 13px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg-elevated); color: var(--ink); text-decoration: none; font-size: 13px; }
+.button-link:hover { border-color: #38bdf8; color: #bae6fd; }
 
 .mapping { border: 1px solid var(--line); padding: 14px; border-radius: var(--radius); margin: 12px 0; background: var(--bg-elevated); }
 .mapping .row label { margin-top: 6px; }
@@ -972,11 +986,13 @@ body.auth-screen { background: #050912; overflow-x: hidden; }
 body.auth-screen .top-banner,
 body.auth-screen .sidebar,
 body.auth-screen .top-search,
-body.auth-screen .top-actions,
-body.auth-screen footer { display: none !important; }
+body.auth-screen .top-actions { display: none !important; }
 body.auth-screen .app-shell { display: block; position: relative; z-index: 2; }
-body.auth-screen .main-wrap { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: center; }
-body.auth-screen main { max-width: 480px; width: 100%; margin: 0 auto; padding: 28px 18px; }
+body.auth-screen .main-wrap { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; align-items: center; }
+body.auth-screen main { max-width: 480px; width: 100%; margin: 0 auto; padding: 28px 18px; flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; }
+body.auth-screen footer { width: 100%; text-align: center; background: rgba(5, 9, 18, 0.55); border-top: 1px solid rgba(148, 163, 184, 0.14); padding: 14px 20px; font-size: 12px; color: rgba(203, 213, 225, 0.78); backdrop-filter: blur(8px); }
+body.auth-screen footer a { color: #93c5fd; text-decoration: none; }
+body.auth-screen footer a:hover { color: #bae6fd; text-decoration: underline; }
 body.auth-screen .page-head { display: none; }
 body.auth-screen #message { max-width: none; margin: 0 0 12px; }
 .nav-sub:empty, .nav-sub[hidden] { display: none !important; }
@@ -1105,7 +1121,7 @@ body.auth-screen.auth-stage-wide main { max-width: 980px; }
 /* Multilingual /guide Page */
 body.auth-screen.guide-screen { background: radial-gradient(circle at 18% 10%, #0b2654 0%, #050912 50%, #03060c 100%); }
 body.auth-screen.guide-screen .main-wrap { justify-content: flex-start; }
-body.auth-screen.guide-screen main { max-width: 1120px; padding: 26px 20px 60px; }
+body.auth-screen.guide-screen main { max-width: 1120px; padding: 26px 20px 60px; justify-content: flex-start; }
 .guide-shell { display: flex; flex-direction: column; gap: 22px; }
 .guide-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .guide-back-btn {

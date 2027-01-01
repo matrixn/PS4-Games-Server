@@ -2,7 +2,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -86,7 +85,12 @@ func (w *countingResponseWriter) Unwrap() http.ResponseWriter {
 // ClientRecord stores persistent connection history for a single client IP.
 type ClientRecord struct {
 	IP               string                 `json:"ip"`
+	Alias            string                 `json:"alias,omitempty"`
 	Country          string                 `json:"country,omitempty"`
+	City             string                 `json:"city,omitempty"`
+	ISP              string                 `json:"isp,omitempty"`
+	Lat              float64                `json:"lat,omitempty"`
+	Lon              float64                `json:"lon,omitempty"`
 	FirstSeen        string                 `json:"first_seen"`
 	LastSeen         string                 `json:"last_seen"`
 	RequestCount     int64                  `json:"request_count"`
@@ -255,14 +259,18 @@ func (a *App) maybeResolveClientCountry(ip, cfHeader string) {
 		return
 	}
 	if cf := strings.ToUpper(strings.TrimSpace(cfHeader)); len(cf) == 2 && cf != "XX" && cf != "T1" {
+		var isNew bool
 		a.clientsMu.Lock()
 		a.loadClientsLocked()
 		if rec, ok := a.clients[ip]; ok && rec.Country != cf {
+			isNew = !a.hasCountryLocked(cf, ip)
 			rec.Country = cf
 			a.clientsDirty = true
 		}
 		a.clientsMu.Unlock()
-		return
+		if isNew {
+			a.notifyNewCountryEmail(cf, "", "", "", ip)
+		}
 	}
 	if a.ctx == nil || a.ctx.Err() != nil {
 		return
@@ -275,7 +283,7 @@ func (a *App) maybeResolveClientCountry(ip, cfHeader string) {
 		a.clientsMu.Unlock()
 		return
 	}
-	if rec, ok := a.clients[ip]; ok && rec.Country != "" {
+	if rec, ok := a.clients[ip]; ok && rec.Country != "" && rec.City != "" && (rec.Lat != 0 || rec.Lon != 0) {
 		a.clientsMu.Unlock()
 		return
 	}
@@ -290,20 +298,35 @@ func (a *App) maybeResolveClientCountry(ip, cfHeader string) {
 			delete(a.geoInflight, ip)
 			a.clientsMu.Unlock()
 		}()
-		lctx, cancel := context.WithTimeout(a.ctx, 1800*time.Millisecond)
-		defer cancel()
-		cc := lookupIPCountry(lctx, ip)
-		if cc == "" || a.ctx.Err() != nil {
+		info, ok := a.resolveIPGeoPersistent(a.ctx, ip, false)
+		if !ok || a.ctx.Err() != nil {
 			return
 		}
+		var isNew bool
 		a.clientsMu.Lock()
 		a.loadClientsLocked()
-		if rec, ok := a.clients[ip]; ok && rec.Country == "" {
-			rec.Country = cc
+		if rec, exists := a.clients[ip]; exists {
+			if rec.Country == "" {
+				isNew = !a.hasCountryLocked(info.Country, ip)
+				rec.Country = info.Country
+			}
+			if rec.City == "" && info.City != "" {
+				rec.City = info.City
+			}
+			if rec.ISP == "" && info.ISP != "" {
+				rec.ISP = info.ISP
+			}
+			if rec.Lat == 0 && rec.Lon == 0 && (info.Lat != 0 || info.Lon != 0) {
+				rec.Lat = info.Lat
+				rec.Lon = info.Lon
+			}
 			a.clientsDirty = true
 			a.saveClientsLocked()
 		}
 		a.clientsMu.Unlock()
+		if isNew {
+			a.notifyNewCountryEmail(info.Country, info.CountryName, info.City, info.ISP, ip)
+		}
 	}()
 }
 
@@ -397,12 +420,46 @@ func (a *App) startActiveDownload(r *http.Request, title, titleID, pkgType, vers
 			}
 			rec.LastSeen = nowStr
 			rec.Actions = appendActionUnique(rec.Actions, "pkg")
+			a.loadDownloadHistoryLocked()
 			rec.Downloads = append([]ClientDownloadRecord{dl}, rec.Downloads...)
 			if len(rec.Downloads) > maxDownloadsPerIP {
 				rec.Downloads = rec.Downloads[:maxDownloadsPerIP]
 			}
 			a.clientsDirty = true
 			a.saveClientsLocked()
+			todayBytes := a.appendGlobalDownloadLocked(GlobalDownloadEntry{
+				At:          nowStr,
+				IP:          ip,
+				Alias:       rec.Alias,
+				Country:     rec.Country,
+				City:        rec.City,
+				ISP:         rec.ISP,
+				UserID:      rec.UserID,
+				UserName:    rec.UserName,
+				UserEmail:   rec.UserEmail,
+				DeviceID:    rec.DeviceID,
+				DeviceName:  rec.DeviceName,
+				IsPS4App:    rec.IsPS4App,
+				Title:       title,
+				TitleID:     titleID,
+				Type:        pkgType,
+				Version:     version,
+				Bytes:       bytesSent,
+				TotalSize:   totalSize,
+				DurationMs:  durMs,
+				AvgSpeedBps: avgBps,
+				Completed:   completed,
+			})
+			isAnon := rec.UserID == ""
+			cc := rec.Country
+			city := rec.City
+			isp := rec.ISP
+			a.clientsMu.Unlock()
+			if isAnon {
+				a.notifyAnonDownloadEmail(ip, cc, city, isp, title, titleID, version, bytesSent, avgBps)
+			}
+			a.checkTrafficThresholdAlert(todayBytes)
+			return
 		}
 		a.clientsMu.Unlock()
 	}

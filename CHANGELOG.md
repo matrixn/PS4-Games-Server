@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.67
+
+- Add **Analytics & World Map** page (**System → Analytics**, `/admin?tab=analytics`, `internal/server/analytics.go`, `internal/server/ui/analytics.js`):
+  - Self-contained interactive inline SVG **World Map** with glowing pins (online / PS4 / web), click-to-inspect details, and country breakdown table with real flag images.
+  - **`24h` / `7d` / `30d` download traffic chart**, **Top 10 Downloaded Games** bar chart, and **PS4 Client Version Adoption** breakdown (latest vs outdated consoles).
+- Add **Global Download History** page (**System → Downloads**, `/admin?tab=downloads`) backed by persistent `<DataDir>/download_history.json` (auto-backfilled from `clients.json`, capped at 5,000 entries) with search, country/type/range filters, and **RFC-4180 CSV export** (`/api/v1/downloads/export.csv`, formula-injection safe).
+- Add **Persistent Multi-Provider Geo-IP Cache** (`internal/server/geoip.go`, `<DataDir>/geo_cache.json`):
+  - Fallback chain (`ip-api.com` → `ipwho.is` → `ipapi.co`) resolving **country, city, ISP, and coordinates** (7-day hit TTL, 6h miss TTL).
+  - Added **Retry Geo-IP** button (`POST /api/v1/clients/geo-refresh`) and `City · ISP` display in tooltips, tables, and the IP details modal.
+- Add **Custom IP Aliases** (`PUT /api/v1/clients/alias`) displayed as badges in **System → Clients**, **Analytics**, and **Downloads**, with inline edit button.
+- Add **Admin-Only Email Alerts** (`internal/server/email.go`): configurable toggles for **New country connected**, **Anonymous package download**, and **Daily traffic threshold (GB)**.
+- Add **Invite Share Codes** (`internal/server/invites.go`, `<DataDir>/invites.json`): generate/revoke shareable `PLYR-XXXX-XXXX` codes with expiry and usage limits in **System → Users**, copyable link `/login?tab=register&invite=CODE`, and optional `invite_code` field on the Register tab.
+- Show the footer (including server version and release date injected at build time, live online counter, **GitHub Server** and **GitHub PS4 Client** links, Setup Guide, and GPLv2 license) on all public pages (`/login`, `/setup`, `/guide`, `/recovery`, `/confirm-code`, `/verify`).
+
 ## 0.2.66
 
 - Polish **System → Clients** UI:

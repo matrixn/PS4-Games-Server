@@ -32,8 +32,9 @@ import (
 	"time"
 )
 
-// Version is set from main.version at startup so the UI always matches the build tag.
+// Version and ReleaseDate are set from main at startup so the UI matches the build tag.
 var Version = "dev"
+var ReleaseDate = "dev"
 
 //go:embed ui/*
 var assets embed.FS
@@ -125,6 +126,12 @@ type App struct {
 	clientsLastSave time.Time
 	clients         map[string]*ClientRecord
 	geoInflight     map[string]bool
+	geoLoaded       bool
+	geoPersist      map[string]GeoInfo
+	dlHistoryLoaded bool
+	dlHistory       []GlobalDownloadEntry
+	invitesLoaded   bool
+	invites         []InviteCode
 	activeDownloads map[uint64]*ActiveDownload
 	nextDownloadID  uint64
 	ctx             context.Context
@@ -528,7 +535,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		}
 		p := r.URL.Path
 		if p == "/health" {
-			jsonOut(w, 200, map[string]string{"status": "ok", "version": Version})
+			jsonOut(w, 200, map[string]string{"status": "ok", "version": Version, "release_date": ReleaseDate})
 			return
 		}
 		if p == "/video/stream" {
@@ -646,6 +653,7 @@ func (a *App) asset(w http.ResponseWriter, r *http.Request, name string) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		b = bytes.ReplaceAll(b, []byte("__PLAYARR_VERSION__"), []byte(Version))
+		b = bytes.ReplaceAll(b, []byte("__PLAYARR_RELEASE_DATE__"), []byte(ReleaseDate))
 	case ".js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	case ".css":
@@ -1031,6 +1039,24 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "clients":
 		a.clientsAPI(w, r)
+		return
+	case "clients/alias":
+		a.clientAliasAPI(w, r)
+		return
+	case "clients/geo-refresh":
+		a.geoRefreshAPI(w, r)
+		return
+	case "downloads/history":
+		a.downloadsHistoryAPI(w, r)
+		return
+	case "downloads/export.csv":
+		a.downloadsExportCSVAPI(w, r)
+		return
+	case "analytics":
+		a.analyticsAPI(w, r)
+		return
+	case "invites":
+		a.invitesAPI(w, r, s)
 		return
 	case "logs":
 		if r.Method == "GET" {
