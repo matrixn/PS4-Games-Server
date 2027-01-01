@@ -132,6 +132,8 @@ type App struct {
 	dlHistory       []GlobalDownloadEntry
 	invitesLoaded   bool
 	invites         []InviteCode
+	cloudLoaded     bool
+	cloudCache      CloudCatalogCache
 	activeDownloads map[uint64]*ActiveDownload
 	nextDownloadID  uint64
 	ctx             context.Context
@@ -570,6 +572,14 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			a.watchPage(w, r)
 			return
 		}
+		if strings.HasPrefix(p, "/cloud/pkg/") {
+			if r.Method != "GET" && r.Method != "HEAD" {
+				fail(w, 405, "GET or HEAD required")
+				return
+			}
+			a.serveCloudPKG(w, r)
+			return
+		}
 		if strings.HasPrefix(p, "/pkg/") || strings.HasPrefix(p, "/covers/") || p == "/background" {
 			if r.Method != "GET" && r.Method != "HEAD" {
 				fail(w, 405, "GET or HEAD required")
@@ -633,7 +643,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		}
 		if config.SafeName.MatchString(category) {
 			c := a.Config()
-			cats := a.Engine().Catalogs(c)
+			cats := a.effectiveCatalogs(c)
 			if _, ok := cats[category]; ok {
 				jsonOut(w, 200, a.withLocalCovers(c, map[string]scanner.Catalog{category: cats[category]})[category])
 				return
@@ -719,7 +729,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	if route == "feeds" && r.Method == "GET" {
 		urls := map[string]string{}
 		c := a.Config()
-		for category := range a.Engine().Catalogs(c) {
+		for category := range a.effectiveCatalogs(c) {
 			urls[category] = strings.TrimRight(c.PublicURL, "/") + "/feeds/" + category
 		}
 		jsonOut(w, 200, urls)
@@ -736,7 +746,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "library" && r.Method == "GET" {
 		c := a.Config()
-		jsonOut(w, 200, a.withLocalCovers(c, a.Engine().Catalogs(c)))
+		jsonOut(w, 200, a.withLocalCovers(c, a.effectiveCatalogs(c)))
 		return
 	}
 	if route == "setup/open" && r.Method == "POST" {
@@ -1061,6 +1071,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "invites":
 		a.invitesAPI(w, r, s)
+		return
+	case "cloud":
+		a.cloudAPI(w, r)
+		return
+	case "cloud/test":
+		a.cloudTestAPI(w, r)
+		return
+	case "cloud/scan":
+		a.cloudScanAPI(w, r)
 		return
 	case "logs":
 		if r.Method == "GET" {

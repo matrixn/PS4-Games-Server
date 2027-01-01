@@ -1533,7 +1533,7 @@ function applyRoleChrome(session){
  scheduleSessionExpiry(session);
  renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
- for(const nav of ['tags','videos','feeds','folders','scanning','metadata','general','status','tasks','audit','clients','analytics','downloads','logs','users','settings-gear']){
+ for(const nav of ['tags','videos','feeds','folders','cloud','scanning','metadata','general','status','tasks','audit','clients','analytics','downloads','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;
  }
@@ -1855,11 +1855,100 @@ function securityFields(parent,c){
 async function admin(){
  const tab=new URLSearchParams(location.search).get('tab')||'status';
  setActiveNav(tab);
- const titles={folders:'Package Folders',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',analytics:'Analytics & World Map',downloads:'Global Download History',logs:'System Logs',users:'Users & Administrators'};
+ const titles={folders:'Package Folders',cloud:'Cloud Storage (Feral Hosting / Remote HTTP)',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',analytics:'Analytics & World Map',downloads:'Global Download History',logs:'System Logs',users:'Users & Administrators'};
  heading.textContent=titles[tab]||'Settings';
  let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);applyRoleChrome(session);document.querySelector('#logout').hidden=false;
  if(session.user&&session.user.role&&session.user.role!=='admin'){
   content.append(el('div','Administrator access is required for this section.','panel error'));
+  return;
+ }
+
+ if(tab==='cloud'){
+  const cfg=await api('cloud');
+  const kpi=el('div',undefined,'stats');kpi.style.marginBottom='16px';
+  const modeLabels={both:'Both (Internal + Cloud)',internal:'Internal Storage (NAS)',cloud:'Cloud Storage (Remote)'};
+  const renderKPI=d=>{
+   kpi.replaceChildren();
+   for(const [v,l] of [
+    [modeLabels[d.storage_mode]||'Both','active storage mode'],
+    [d.file_count||0,'indexed cloud PKGs'],
+    [formatSize(d.total_bytes||0),'cloud library size'],
+    [d.enabled?'Connected':'Disabled','cloud status']
+   ]){
+    const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',l));kpi.append(st);
+   }
+  };
+  renderKPI(cfg);
+
+  const panel=el('div',undefined,'panel');
+  panel.append(el('h2','Storage Source Mode'));
+  panel.append(el('p','Choose which games appear in your Playarr library, web UI, and PS4 feeds.','muted'));
+  const modeLbl=el('label','Visible games source');
+  const modeSel=el('select');
+  for(const [v,l] of [
+   ['both','Both storages (Internal NAS + Cloud Storage)'],
+   ['internal','Internal Storage only (Local NAS)'],
+   ['cloud','Cloud Storage only (Feral Hosting / Remote)']
+  ]){const o=el('option',l);o.value=v;if((cfg.storage_mode||'both')===v)o.selected=true;modeSel.append(o)}
+  modeLbl.append(modeSel);
+  panel.append(modeLbl);
+
+  const conn=el('div',undefined,'panel');conn.style.marginTop='16px';
+  conn.append(el('h2','Cloud / Feral Hosting Connection'));
+  conn.append(el('p','Point Playarr at your Feral Hosting Nginx folder (or any HTTP/HTTPS directory or JSON index). PS4 downloads go straight from Feral via HTTP 302 (0 MB NAS traffic).','muted'));
+
+  const enabledChk=field(conn,'Enable Cloud Storage',Boolean(cfg.enabled),'checkbox');
+  const baseIn=field(conn,'Cloud / Feral Base URL',cfg.base_url||'','url','Example: https://server.feralhosting.com/username/games/');
+  const catIn=field(conn,'Feed category name',cfg.category||'games','text','Usually "games".');
+  const idxIn=field(conn,'Optional JSON Index URL (leave blank for Nginx autoindex)',cfg.index_url||'','url','Leave blank if using a normal symlinked folder on Feral.');
+  const userIn=field(conn,'Basic Auth Username (optional)',cfg.username||'','text');
+  const passIn=field(conn,'Basic Auth Password (optional)','','password',cfg.password_set?'Saved on server. Leave blank to keep existing.':'');
+  const tokIn=field(conn,'Secret ?token= parameter (optional)','','password',cfg.token_set?'Saved on server. Leave blank to keep existing.':'Appended to download redirects if your Nginx validates a token.');
+  const proxyChk=field(conn,'Proxy downloads through NAS (off = direct HTTP 302 from Feral — recommended)',Boolean(cfg.proxy_downloads),'checkbox');
+
+  const statusMsg=el('p',cfg.last_error?'Last error: '+cfg.last_error:(cfg.scanned_at?'Last scan: '+new Date(cfg.scanned_at).toLocaleString():'Not scanned yet.'),cfg.last_error?'error':'muted');
+  statusMsg.style.marginTop='12px';
+
+  const acts=el('div',undefined,'row');acts.style.gap='8px';acts.style.flexWrap='wrap';acts.style.marginTop='14px';
+  const payload=()=>({
+   enabled:enabledChk.checked,provider:'feral',base_url:baseIn.value.trim(),index_url:idxIn.value.trim(),
+   category:catIn.value.trim()||'games',username:userIn.value.trim(),password:passIn.value,token:tokIn.value,
+   storage_mode:modeSel.value,proxy_downloads:proxyChk.checked
+  });
+  acts.append(
+   button('Save Cloud Settings',async()=>{
+    const saved=await api('cloud','PUT',payload());
+    passIn.value='';tokIn.value='';renderKPI(saved);
+    notify('Cloud storage settings saved.');
+   },'primary'),
+   button('Test Connection',async()=>{
+    statusMsg.className='muted';statusMsg.textContent='Testing connection to remote server…';
+    try{
+     const res=await api('cloud/test','POST',{base_url:baseIn.value.trim(),index_url:idxIn.value.trim(),username:userIn.value.trim(),password:passIn.value,token:tokIn.value});
+     statusMsg.className='success';statusMsg.textContent=`Success! Found ${res.file_count} PKG file(s) (${formatSize(res.total_bytes||0)}).`;
+     notify(`Connected! Found ${res.file_count} PKG files.`);
+    }catch(e){statusMsg.className='error';statusMsg.textContent=e.message;notify(e.message,true)}
+   }),
+   button('Scan Cloud Now',async()=>{
+    statusMsg.className='muted';statusMsg.textContent='Scanning cloud packages…';
+    try{
+     await api('cloud','PUT',payload());
+     const res=await api('cloud/scan','POST',{});
+     renderKPI(res);
+     statusMsg.className='success';statusMsg.textContent=`Indexed ${res.file_count} PKG file(s) (${formatSize(res.total_bytes||0)}) at ${new Date(res.scanned_at).toLocaleString()}.`;
+     notify(`Indexed ${res.file_count} cloud PKG files!`);
+    }catch(e){statusMsg.className='error';statusMsg.textContent=e.message;notify(e.message,true)}
+   })
+  );
+  conn.append(statusMsg,acts);
+
+  const guide=el('div',undefined,'panel');guide.style.marginTop='16px';
+  const det=el('details');det.open=!cfg.base_url;
+  det.append(el('summary','Quick Feral Hosting SSH setup (2 commands — copy & paste)'));
+  det.append(el('pre',`# 1. Link your ruTorrent downloads folder into Nginx public_html:\nln -s ~/private/rtorrent/data ~/www/$(whoami)/public_html/games\n\n# 2. Enable directory listing ONLY for this folder (so Playarr can scan .pkg files):\nmkdir -p ~/.nginx/conf.d/000-default-server.d\nprintf 'location /games/ { autoindex on; }\\n' > ~/.nginx/conf.d/000-default-server.d/playarr.conf\n/usr/sbin/nginx -s reload -c ~/.nginx/nginx.conf\n\n# 3. Paste this URL above and click "Test Connection":\nhttps://YOUR_SERVER.feralhosting.com/YOUR_USERNAME/games/`));
+  guide.append(det);
+
+  content.append(kpi,panel,conn,guide);
   return;
  }
 

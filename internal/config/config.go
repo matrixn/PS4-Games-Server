@@ -54,6 +54,18 @@ type UsersConfig struct {
 	GoogleClientSecret    string `json:"google_client_secret,omitempty"`
 	GoogleRedirectURL     string `json:"google_redirect_url,omitempty"`
 }
+type CloudConfig struct {
+	Enabled        bool   `json:"enabled"`
+	Provider       string `json:"provider,omitempty"`        // "feral" | "http_index"
+	BaseURL        string `json:"base_url,omitempty"`        // e.g. https://server.feralhosting.com/user/games/
+	IndexURL       string `json:"index_url,omitempty"`       // optional JSON index URL; defaults to BaseURL
+	Category       string `json:"category,omitempty"`        // feed category name (default: "games")
+	Username       string `json:"username,omitempty"`        // optional Basic Auth username
+	Password       string `json:"password,omitempty"`        // optional Basic Auth password (redacted)
+	Token          string `json:"token,omitempty"`           // optional ?token=... secret for redirects/index (redacted)
+	StorageMode    string `json:"storage_mode,omitempty"`    // "both" (default) | "internal" | "cloud"
+	ProxyDownloads bool   `json:"proxy_downloads,omitempty"` // false = HTTP 302 direct from cloud (0 MB NAS traffic)
+}
 type Config struct {
 	Version        int         `json:"version"`
 	Configured     bool        `json:"configured"`
@@ -68,6 +80,7 @@ type Config struct {
 	Admin          Admin       `json:"admin"`
 	IGDB           IGDB        `json:"igdb"`
 	Users          UsersConfig `json:"users"`
+	Cloud          CloudConfig `json:"cloud"`
 }
 
 func Defaults() Config {
@@ -302,6 +315,15 @@ func (c Config) Validate() error {
 			return errors.New("administrator email must be a valid single email address")
 		}
 	}
+	if c.Cloud.StorageMode != "" && c.Cloud.StorageMode != "both" && c.Cloud.StorageMode != "internal" && c.Cloud.StorageMode != "cloud" {
+		return errors.New("cloud storage_mode must be both, internal, or cloud")
+	}
+	if c.Cloud.Enabled && strings.TrimSpace(c.Cloud.BaseURL) != "" {
+		cu, e := url.Parse(strings.TrimSpace(c.Cloud.BaseURL))
+		if e != nil || cu.Host == "" || (cu.Scheme != "http" && cu.Scheme != "https") {
+			return errors.New("cloud base_url must be a valid HTTP or HTTPS URL")
+		}
+	}
 	if c.Configured && (c.Admin.Username == "" || !ValidHash(c.Admin.Hash) || c.PublicURL == "") {
 		return errors.New("configured server requires credentials and public URL")
 	}
@@ -343,6 +365,8 @@ func (c Config) Redacted() Config {
 	c.Admin.Password = ""
 	c.IGDB.ClientSecret = ""
 	c.Users.GoogleClientSecret = ""
+	c.Cloud.Password = ""
+	c.Cloud.Token = ""
 	return c
 }
 func (c Config) Downloads() string {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.75
+
+- Add **Cloud Storage / Feral Hosting Integration** (`internal/config/config.go`, `internal/server/cloud.go`, **Settings → Cloud Storage**, `/admin?tab=cloud`):
+  - Simple setup using your Feral Hosting Nginx URL (supports recursive Nginx/Apache `autoindex` HTML and JSON index, optional Basic Auth, and optional `?token=` secret) with a copy-paste 2-command SSH setup guide.
+  - **`/cloud/pkg/<path>`** serves packages via **`HTTP 302` direct redirect** straight to Feral Hosting (0 MB traffic through your Synology NAS), with optional proxy fallback (`Range` header pass-through).
+  - Add **Storage Source Mode** selector (**`Both storages (Internal + Cloud)`**, **`Internal Storage only`**, **`Cloud Storage only`**) applied across `/feeds/` and `/api/v1/games`.
+  - Add **`Test Connection`** and **`Scan Cloud Now`** endpoints (`POST /api/v1/cloud/test`, `POST /api/v1/cloud/scan`) with persistent `<DataDir>/cloud_catalog.json` cache and full integration test (`cloud_test.go`).
+
 ## 0.2.74
 
 - Upgrade multilingual UX across public & admin pages (`internal/server/ui/i18n.js`, `guide.js`, `style.css`):
