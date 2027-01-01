@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.72
+
+- Add public **Contact** page (`/contact`, `internal/server/contact.go`, `POST /api/v1/contact`) inviting users to contribute, suggest features, or report bugs via GitHub Issues or by sending a CAPTCHA-protected, rate-limited message straight to the administrator's email through the configured mail transport.
+- Link **`Contact`** in the global footer on all pages (public and authenticated) and below the login card.
+
 ## 0.2.71
 
 - Switch Leaflet map tiles in **System → Analytics** from CARTO (now requiring an API key) to keyless **Esri `World_Dark_Gray_Base`** dark-mode tiles — free, no API key, no watermark.

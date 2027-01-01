@@ -1242,7 +1242,10 @@ async function login(){
  const recLinkWrap=el('div',undefined,'auth-recovery-row');
  const recLink=el('a','Forgot to activate your account?','auth-recovery-link');
  recLink.href='/recovery';
- recLinkWrap.append(recLink);
+ const sepDot=el('span',' · ','muted');
+ const contactLink=el('a','Suggestions or bugs? Contact us','auth-recovery-link');
+ contactLink.href='/contact';
+ recLinkWrap.append(recLink,sepDot,contactLink);
  card.append(recLinkWrap);
  // Mount 2-column stage with the ingenious GoldHEN Setup Guide CTA before/beside Login
  const stage=el('div',undefined,'auth-stage');
@@ -1283,6 +1286,85 @@ function attachAuthBackdrop(){
    col.append(track);grid.append(col);
   }
  }).catch(()=>{});
+}
+
+async function contactPage(){
+ document.body.classList.add('auth-screen');
+ attachAuthBackdrop();
+ heading.textContent='Contact Playarr';
+ const card=el('div',undefined,'auth-card');
+ card.style.maxWidth='560px';
+ card.append(el('h2','Want to get involved?'));
+ const sub=el('p','Do you have suggestions? Found a bug? Use GitHub or leave us a message — it goes straight to the administrator email.','auth-hint');
+ sub.style.textAlign='left';sub.style.marginBottom='14px';
+ card.append(sub);
+
+ const ghRow=el('div',undefined,'row');ghRow.style.gap='8px';ghRow.style.flexWrap='wrap';ghRow.style.marginBottom='16px';
+ const ghSrv=el('a','GitHub Server Issues →','button-link');ghSrv.href='https://github.com/matrixn/PS4-Games-Server/issues/new';ghSrv.target='_blank';ghSrv.rel='noopener';
+ const ghCli=el('a','GitHub PS4 Client Issues →','button-link');ghCli.href='https://github.com/matrixn/PS4-Games-Installer/issues/new';ghCli.target='_blank';ghCli.rel='noopener';
+ ghRow.append(ghSrv,ghCli);
+ card.append(ghRow);
+
+ const form=el('form',undefined,'auth-form');
+ const catLbl=el('label','Topic');const catSel=el('select');
+ for(const [v,l] of [['suggestion','Suggestion / Feature Idea'],['bug','Bug Report'],['get_involved','Want to Get Involved'],['other','Other Message']]){
+  const o=el('option',l);o.value=v;catSel.append(o);
+ }
+ catLbl.append(catSel);form.append(catLbl);
+ const nameIn=field(form,'Your name (optional)','','text');
+ const emailIn=field(form,'Your email (optional, for a reply)','','email');
+ const msgLbl=el('label','Message');
+ const msgIn=document.createElement('textarea');
+ msgIn.rows=5;msgIn.required=true;msgIn.minLength=10;msgIn.maxLength=3000;
+ msgIn.placeholder='Tell us your idea, bug steps, or how you would like to contribute...';
+ msgIn.style.width='100%';msgIn.style.resize='vertical';
+ msgLbl.append(msgIn);form.append(msgLbl);
+
+ let activeCapId='';
+ const capBox=el('div',undefined,'captcha-box');
+ const capRow=el('div',undefined,'captcha-row');
+ const capImg=document.createElement('img');capImg.alt='Security captcha';capImg.className='captcha-img';
+ const capRef=el('button','↻','icon-btn');capRef.type='button';capRef.title='Refresh captcha';
+ const capAns=el('input');capAns.type='text';capAns.placeholder='Answer';capAns.required=true;capAns.style.maxWidth='120px';
+ async function loadCap(){
+  try{
+   const r=await fetch('/api/v1/auth/captcha');const d=await r.json();
+   activeCapId=d.id;capImg.src='/api/v1/auth/captcha/'+encodeURIComponent(d.id)+'.png?t='+Date.now();capAns.value='';
+  }catch{}
+ }
+ capRef.onclick=loadCap;
+ capRow.append(capImg,capAns,capRef);
+ capBox.append(capRow);
+ form.append(capBox);
+ await loadCap();
+
+ const sendBtn=el('button','Send Message','primary auth-submit');sendBtn.type='submit';
+ const statusBox=el('div');statusBox.style.marginTop='10px';
+ form.append(sendBtn,statusBox);
+
+ form.onsubmit=async e=>{
+  e.preventDefault();sendBtn.disabled=true;statusBox.replaceChildren();
+  try{
+   const r=await fetch('/api/v1/contact',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:nameIn.value.trim(),email:emailIn.value.trim(),category:catSel.value,message:msgIn.value.trim(),captcha_id:activeCapId,captcha_answer:capAns.value.trim()})
+   });
+   const d=await r.json().catch(()=>({}));
+   if(!r.ok)throw new Error(d.error||'Failed to send message');
+   statusBox.append(el('p','Thank you! Your message has been sent to the administrator.','success'));
+   msgIn.value='';nameIn.value='';emailIn.value='';
+   await loadCap();
+  }catch(err){
+   statusBox.append(el('p',err.message,'error'));
+   await loadCap();
+  }finally{sendBtn.disabled=false}
+ };
+
+ const backRow=el('div',undefined,'auth-recovery-row');backRow.style.marginTop='14px';
+ const backLink=el('a','← Back to Playarr','auth-recovery-link');backLink.href='/';
+ backRow.append(backLink);
+ card.append(form,backRow);
+ content.append(card);
 }
 
 async function verifyPage(){
@@ -2872,4 +2954,4 @@ async function refreshPresence(){
 refreshPresence();
 setInterval(refreshPresence,30000);
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
-(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/guide'&&typeof window.playarrGuidePage==='function')await window.playarrGuidePage();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/confirm-code')await confirmCodePage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();
+(async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/guide'&&typeof window.playarrGuidePage==='function')await window.playarrGuidePage();else if(location.pathname==='/contact')await contactPage();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/confirm-code')await confirmCodePage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

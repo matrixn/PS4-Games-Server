@@ -595,7 +595,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 			fail(w, 405, "GET or HEAD required")
 			return
 		}
-		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/recovery" || p == "/confirm-code" || p == "/verify" || p == "/guide" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
+		if p == "/" || p == "/library" || p == "/setup" || p == "/login" || p == "/recovery" || p == "/confirm-code" || p == "/verify" || p == "/guide" || p == "/contact" || p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" {
 			c := a.Config()
 			needAuth := p == "/admin" || p == "/activate" || p == "/consoles" || p == "/saves" || (c.Users.Enabled && (p == "/" || p == "/library"))
 			if needAuth {
@@ -790,6 +790,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "guide/lang" && r.Method == "GET" {
 		a.guideLangAPI(w, r)
+		return
+	}
+	if route == "contact" && r.Method == "POST" {
+		a.contactAPI(w, r)
 		return
 	}
 	if route == "auth/providers" && r.Method == "GET" {
