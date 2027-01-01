@@ -1772,11 +1772,12 @@ async function admin(){
  }
 
  if(tab==='clients'){
-  let viewMode='grouped',mode='all',q='';
+  let viewMode='grouped',mode='all',q='',autoLive=true,liveTimer=null;
   const top=el('div',undefined,'row');top.style.marginBottom='16px';top.style.flexWrap='wrap';top.style.gap='8px';
   const kpiWrap=el('div',undefined,'stats');kpiWrap.style.marginBottom='16px';
+  const activeWrap=el('div');
   const body=el('div');
-  let lastData={summary:{},groups:[],clients:[],paired_devices:[]};
+  let lastData={summary:{},active_downloads:[],groups:[],clients:[],paired_devices:[]};
 
   const relTime=iso=>{
    if(!iso)return '—';
@@ -1788,6 +1789,17 @@ async function admin(){
    const h=Math.floor(m/60);if(h<48)return h+'h ago';
    return Math.floor(h/24)+'d ago';
   };
+  const fmtSpeed=bps=>{
+   if(!bps||bps<=0)return '—';
+   const mb=bps/(1024*1024);
+   if(mb>=1)return mb.toFixed(1)+' MB/s';
+   return (bps/1024).toFixed(0)+' KB/s';
+  };
+  const ccFlag=cc=>{
+   if(!cc||cc.length!==2)return '';
+   const u=cc.toUpperCase();
+   return String.fromCodePoint(127397+u.charCodeAt(0),127397+u.charCodeAt(1))+' '+u;
+  };
   const copyIP=ip=>button('Copy',async()=>{try{await navigator.clipboard.writeText(ip);notify('Copied IP '+ip)}catch{}},'icon-btn');
 
   const actionLabels={client_pkg:'PKG DL',self_update:'Self Update',update_check:'Update Check',feed:'Feed',pkg:'Game PKG',video:'Video',sync:'Sync',pair_req:'Pair Req',activate:'Activated',login:'Login',guide:'Guide',error:'Error',app:'PS4 App'};
@@ -1798,46 +1810,116 @@ async function admin(){
    const b=el('span','Anonymous','chip');b.style.background='rgba(244,63,94,0.15)';b.style.color='#fda4af';b.style.borderColor='rgba(251,113,133,0.35)';return b;
   };
   const matchesFilter=c=>{
+   if(mode==='online'&&!c.online)return false;
    if(mode==='ps4'&&!c.is_ps4_app)return false;
    if(mode==='activated'&&c.activation_status!=='activated')return false;
    if(mode==='anon'&&c.user_id)return false;
-   if(mode==='pkg'){const acts=c.actions||[];if(!acts.includes('client_pkg')&&!acts.includes('pkg'))return false}
+   if(mode==='pkg'){const acts=c.actions||[];if(!acts.includes('client_pkg')&&!acts.includes('pkg')&&!(c.downloads||[]).length)return false}
    const needle=q.trim().toLowerCase();
    if(needle){
-    const hay=[c.ip,c.device_id,c.device_name,c.user_email,c.user_name,c.user_agent,c.last_path,c.app_version,c.firmware,(c.actions||[]).join(' ')].filter(Boolean).join(' ').toLowerCase();
+    const dlTxt=(c.downloads||[]).map(d=>`${d.title} ${d.title_id||''}`).join(' ');
+    const hay=[c.ip,c.country,c.device_id,c.device_name,c.user_email,c.user_name,c.user_agent,c.last_path,c.app_version,c.firmware,(c.actions||[]).join(' '),dlTxt].filter(Boolean).join(' ').toLowerCase();
     if(!hay.includes(needle))return false;
    }
    return true;
   };
 
+  function renderActive(){
+   activeWrap.replaceChildren();
+   const list=lastData.active_downloads||[];
+   if(!list.length)return;
+   const p=el('div',undefined,'panel');
+   p.style.marginBottom='16px';
+   p.style.borderColor='rgba(56,189,248,0.55)';
+   p.append(el('h2',`Active Downloads Live (${list.length})`));
+   const tbl=el('table',undefined,'sonarr-table');
+   tbl.innerHTML='<thead><tr><th>IP / Country</th><th>User / Console</th><th>Game / Package</th><th>Speed</th><th>Progress</th></tr></thead>';
+   const tb=el('tbody');
+   for(const d of list){
+    const tr=el('tr');
+    const tdIP=el('td');tdIP.append(el('code',d.ip));
+    if(d.country)tdIP.append(document.createTextNode(' '),el('span',ccFlag(d.country),'chip'));
+    const who=d.user_name||d.user_email||d.device_name||'Anonymous';
+    const tdWho=el('td',who);
+    const tdGame=el('td');tdGame.append(el('strong',d.title||d.title_id||'PKG'));
+    if(d.version||d.type)tdGame.append(el('div',`${d.type||''} ${d.version?'v'+d.version:''}`.trim(),'muted'));
+    const tdSpd=el('td');tdSpd.append(el('strong',fmtSpeed(d.speed_bps)));
+    const tdProg=el('td');
+    const bar=el('div');bar.style.height='8px';bar.style.borderRadius='4px';bar.style.background='rgba(255,255,255,0.12)';bar.style.overflow='hidden';bar.style.minWidth='120px';bar.style.marginBottom='4px';
+    const fill=el('div');fill.style.height='100%';fill.style.width=(d.progress||0)+'%';fill.style.background='#38bdf8';bar.append(fill);
+    tdProg.append(bar,el('small',`${d.progress||0}% · ${formatSize(d.bytes_sent||0)}${d.total_size?' / '+formatSize(d.total_size):''}`,'muted'));
+    tr.append(tdIP,tdWho,tdGame,tdSpd,tdProg);tb.append(tr);
+   }
+   tbl.append(tb);p.append(tbl);activeWrap.append(p);
+  }
+
   function buildIPTable(rows,showUserCol){
    const tbl=el('table',undefined,'sonarr-table');
-   tbl.innerHTML='<thead><tr><th>IP Address</th>'+(showUserCol?'<th>User</th>':'')+'<th>Console Status</th><th>Client / Version</th><th>Activity</th><th>Requests</th><th>First / Last Seen</th><th></th></tr></thead>';
+   tbl.innerHTML='<thead><tr><th>IP / Country</th>'+(showUserCol?'<th>User</th>':'')+'<th>Status / Console</th><th>Bandwidth / Speed</th><th>Downloaded Games</th><th>Activity</th><th>Seen</th><th></th></tr></thead>';
    const tb=el('tbody');
    for(const c of rows){
     const tr=el('tr');
     const tdIP=el('td');
     const ipRow=el('div');ipRow.style.display='flex';ipRow.style.alignItems='center';ipRow.style.gap='6px';ipRow.style.flexWrap='wrap';
-    ipRow.append(el('code',c.ip),el('span',c.lan?'LAN':'WAN','chip'),copyIP(c.ip));
+    const dot=el('span',undefined,'status-dot '+(c.online?'online':'offline'));
+    dot.title=c.online?'Online now (active in last 5 min)':'Offline · last seen '+relTime(c.last_seen);
+    ipRow.append(dot,el('code',c.ip));
+    if(c.lan)ipRow.append(el('span','LAN','chip'));
+    else if(c.country)ipRow.append(el('span',ccFlag(c.country),'chip'));
+    else ipRow.append(el('span','WAN','chip'));
+    ipRow.append(copyIP(c.ip));
     tdIP.append(ipRow);
+    if(c.user_agent){
+     const ua=el('div',c.user_agent,'muted');ua.style.fontSize='11px';ua.style.maxWidth='210px';ua.style.overflow='hidden';ua.style.textOverflow='ellipsis';ua.style.whiteSpace='nowrap';ua.title=c.user_agent;
+     tdIP.append(ua);
+    }
 
     const tdSt=el('td');
     tdSt.append(statusBadge(c.activation_status||'anonymous'));
-    if(c.device_id||c.device_name){
-     const dInfo=el('div',`${c.device_name||'PS4'}${c.device_id?' · '+c.device_id:''}`,'muted');
-     dInfo.style.fontSize='11px';dInfo.style.marginTop='3px';tdSt.append(dInfo);
-    }
-
-    const tdCon=el('td');
     const verParts=[];
     if(c.app_version)verParts.push(c.app_version);
     if(c.firmware)verParts.push('FW '+c.firmware);
-    if(verParts.length)tdCon.append(el('div',verParts.join(' · ')));
-    if(c.user_agent){
-     const sm=el('div',c.user_agent,'muted');
-     sm.style.fontSize='11px';sm.style.maxWidth='210px';sm.style.overflow='hidden';sm.style.textOverflow='ellipsis';sm.style.whiteSpace='nowrap';sm.title=c.user_agent;
-     tdCon.append(sm);
-    }else if(!verParts.length){tdCon.append(el('span','—','muted'))}
+    if(c.device_id||c.device_name||verParts.length){
+     const dInfo=el('div',`${c.device_name||'PS4'}${c.device_id?' · '+c.device_id:''}${verParts.length?' · '+verParts.join(' '):''}`,'muted');
+     dInfo.style.fontSize='11px';dInfo.style.marginTop='3px';tdSt.append(dInfo);
+    }
+
+    const tdBw=el('td');
+    if(c.total_downloaded_bytes>0){
+     tdBw.append(el('strong',formatSize(c.total_downloaded_bytes)));
+     const spdParts=[];
+     if(c.last_speed_bps>0)spdParts.push('last '+fmtSpeed(c.last_speed_bps));
+     if(c.peak_speed_bps>0)spdParts.push('peak '+fmtSpeed(c.peak_speed_bps));
+     if(spdParts.length)tdBw.append(el('div',spdParts.join(' · '),'muted'));
+    }else{
+     tdBw.append(el('span',`${c.request_count||0} reqs`,'muted'));
+    }
+
+    const tdGames=el('td');
+    const dls=c.downloads||[];
+    if(!dls.length){
+     tdGames.append(el('span',c.last_path||'—','muted'));
+    }else{
+     const renderDl=d=>{
+      const ln=el('div');ln.style.fontSize='12px';ln.style.marginBottom='3px';
+      ln.append(el('strong',d.title||d.title_id||'PKG'));
+      const meta=[];
+      if(d.version)meta.push('v'+d.version);
+      meta.push(formatSize(d.bytes||0));
+      if(d.avg_speed_bps>0)meta.push(fmtSpeed(d.avg_speed_bps));
+      meta.push(relTime(d.at));
+      ln.append(el('span',' · '+meta.join(' · '),'muted'));
+      return ln;
+     };
+     for(const d of dls.slice(0,2))tdGames.append(renderDl(d));
+     if(dls.length>2){
+      const det=el('details');
+      const sum=el('summary',`+${dls.length-2} more downloads`);sum.style.cursor='pointer';sum.style.fontSize='11px';sum.style.opacity='0.8';
+      det.append(sum);
+      for(const d of dls.slice(2))det.append(renderDl(d));
+      tdGames.append(det);
+     }
+    }
 
     const tdActTags=el('td');
     const tagWrap=el('div');tagWrap.style.display='flex';tagWrap.style.flexWrap='wrap';tagWrap.style.gap='4px';
@@ -1850,10 +1932,6 @@ async function admin(){
      tagWrap.append(ch);
     }
     tdActTags.append(tagWrap);
-
-    const tdReq=el('td');
-    tdReq.append(el('strong',String(c.request_count||0)));
-    if(c.last_path){const lp=el('div',c.last_path,'pkg-path');lp.style.fontSize='11px';lp.style.maxWidth='190px';lp.style.overflow='hidden';lp.style.textOverflow='ellipsis';lp.style.whiteSpace='nowrap';lp.title=c.last_path;tdReq.append(lp)}
 
     const tdTime=el('td');
     const tLast=el('div',relTime(c.last_seen));tLast.title='Last seen: '+(c.last_seen||'');
@@ -1878,7 +1956,7 @@ async function admin(){
      }
      tr.append(tdU);
     }
-    tr.append(tdSt,tdCon,tdActTags,tdReq,tdTime,tdDel);
+    tr.append(tdSt,tdBw,tdGames,tdActTags,tdTime,tdDel);
     tb.append(tr);
    }
    tbl.append(tb);
@@ -1889,15 +1967,16 @@ async function admin(){
    const s=lastData.summary||{};
    kpiWrap.replaceChildren();
    for(const [v,lbl] of [
+    [s.online_total||0,`online (${s.online_web||0} web · ${s.online_ps4||0} PS4)`],
     [s.total_ips||0,'unique IPs'],
-    [s.known_users||0,'known users'],
     [s.paired_consoles||0,'activated consoles'],
-    [s.anonymous_ips||0,'anonymous IPs'],
-    [s.pkg_downloaders||0,'PKG downloaders'],
-    [s.total_requests||0,'total requests']
+    [s.active_downloads||0,'active downloads'],
+    [formatSize(s.total_downloaded_bytes||0),'total bandwidth'],
+    [s.anonymous_ips||0,'anonymous IPs']
    ]){
     const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',lbl));kpiWrap.append(st);
    }
+   renderActive();
    body.replaceChildren();
    if(viewMode==='grouped'){
     const groups=lastData.groups||[];
@@ -1911,10 +1990,14 @@ async function admin(){
      const left=el('div');
      const titleLine=el('div');titleLine.style.display='flex';titleLine.style.alignItems='center';titleLine.style.gap='8px';titleLine.style.flexWrap='wrap';
      if(g.anonymous){
-      titleLine.append(el('h2','Anonymous / No Account'));
+      const gd=el('span',undefined,'status-dot '+(g.online_count>0?'online':'offline'));
+      gd.title=g.online_count>0?`${g.online_count} IP(s) online`:'Offline';
+      titleLine.append(gd,el('h2','Anonymous / No Account'));
       const warn=el('span','Unlinked public traffic','chip');warn.style.background='rgba(244,63,94,0.16)';warn.style.color='#fda4af';titleLine.append(warn);
      }else{
-      titleLine.append(el('h2',g.user_name||g.user_email||g.user_id));
+      const gd=el('span',undefined,'status-dot '+(g.online_count>0?'online':'offline'));
+      gd.title=g.online_count>0?`${g.online_count} IP(s) online`:'Offline';
+      titleLine.append(gd,el('h2',g.user_name||g.user_email||g.user_id));
       if(g.user_role)titleLine.append(el('span',g.user_role.toUpperCase(),'chip'));
       if(g.user_provider)titleLine.append(el('span',g.user_provider.toUpperCase(),'chip'));
       if(g.activated_count>0){
@@ -1927,7 +2010,7 @@ async function admin(){
      left.append(titleLine);
      if(!g.anonymous&&g.user_email)left.append(el('div',g.user_email,'muted'));
      if(g.anonymous)left.append(el('div','Visitors who downloaded the public PKG, viewed /guide, or hit feeds without logging in or pairing a console.','muted'));
-     const right=el('div',`${filteredIPs.length} IP${filteredIPs.length===1?'':'s'} · ${g.total_requests||0} reqs · last ${relTime(g.last_seen)}`,'muted');
+     const right=el('div',`${filteredIPs.length} IP${filteredIPs.length===1?'':'s'} · ${g.total_downloaded_bytes?formatSize(g.total_downloaded_bytes)+' · ':''}${g.total_requests||0} reqs · last ${relTime(g.last_seen)}`,'muted');
      hdr.append(left,right);
      card.append(hdr);
 
@@ -1960,6 +2043,11 @@ async function admin(){
   async function loadClients(){
    lastData=await api('clients');
    renderClients();
+   if(liveTimer){clearTimeout(liveTimer);liveTimer=null}
+   if(autoLive&&document.body.contains(body)&&location.search.includes('tab=clients')){
+    const delay=(lastData.active_downloads||[]).length?3000:15000;
+    liveTimer=setTimeout(loadClients,delay);
+   }
   }
 
   const viewSel=el('select');
@@ -1969,12 +2057,16 @@ async function admin(){
   viewSel.onchange=()=>{viewMode=viewSel.value;renderClients()};
 
   const filterSel=el('select');
-  for(const [v,lbl] of [['all','All connections'],['ps4','PS4 App only'],['activated','Activated consoles'],['anon','Anonymous / No account'],['pkg','PKG downloaders']]){
+  for(const [v,lbl] of [['all','All connections'],['online','Online now'],['ps4','PS4 App only'],['activated','Activated consoles'],['anon','Anonymous / No account'],['pkg','PKG / Game downloaders']]){
    const o=el('option',lbl);o.value=v;filterSel.append(o);
   }
   filterSel.onchange=()=>{mode=filterSel.value;renderClients()};
-  const search=el('input');search.type='search';search.placeholder='Filter IP, user, console ID, UA…';search.style.minWidth='240px';
+  const search=el('input');search.type='search';search.placeholder='Filter IP, country, user, game, console…';search.style.minWidth='260px';
   search.oninput=()=>{q=search.value;renderClients()};
+  const liveLbl=el('label');liveLbl.style.display='flex';liveLbl.style.alignItems='center';liveLbl.style.gap='6px';liveLbl.style.fontSize='13px';
+  const liveChk=el('input');liveChk.type='checkbox';liveChk.checked=true;
+  liveChk.onchange=()=>{autoLive=liveChk.checked;if(autoLive)loadClients();else if(liveTimer){clearTimeout(liveTimer);liveTimer=null}};
+  liveLbl.append(liveChk,document.createTextNode('Live refresh'));
   const refreshBtn=button('Refresh',loadClients,'primary');
   const clearBtn=button('Clear History',async()=>{
    if(!confirm('Clear all recorded client IP history?'))return;
@@ -1982,8 +2074,8 @@ async function admin(){
    notify('Connection history cleared.');
    await loadClients();
   });
-  top.append(viewSel,filterSel,search,refreshBtn,clearBtn);
-  content.append(top,kpiWrap,body);
+  top.append(viewSel,filterSel,search,liveLbl,refreshBtn,clearBtn);
+  content.append(top,kpiWrap,activeWrap,body);
   await loadClients();
   return;
  }
@@ -2515,5 +2607,28 @@ async function admin(){
  content.prepend(saveBar);
 }
 document.querySelector('#logout').onclick=async()=>{try{await api('auth/logout','POST',{});location.href='/login'}catch(e){notify(e.message,true)}};
+async function refreshPresence(){
+ try{
+  const r=await fetch('/api/v1/presence',{credentials:'same-origin'});
+  if(!r.ok)return;
+  const d=await r.json();
+  const total=d.online_total||0,web=d.online_web||0,ps4=d.online_ps4||0,ips=d.online_ips||0;
+  const parts=[];
+  if(web>0)parts.push(`${web} web`);
+  if(ps4>0)parts.push(`${ps4} PS4`);
+  const txt=total>0?`${total} online (${parts.join(' · ')})`:'0 online';
+  const tip=`Active in the last 5 minutes · ${web} web · ${ps4} PS4 · ${ips} unique IP(s)`;
+  for(const prefix of ['footer','sidebar']){
+   const wrap=document.getElementById(prefix+'-online');
+   const dot=document.getElementById(prefix+'-online-dot');
+   const lbl=document.getElementById(prefix+'-online-text');
+   if(wrap)wrap.title=tip;
+   if(dot)dot.className='status-dot '+(total>0?'online':'offline');
+   if(lbl)lbl.textContent=txt;
+  }
+ }catch{}
+}
+refreshPresence();
+setInterval(refreshPresence,30000);
 const pageLoading=el('div',undefined,'page-loading'),pageLoadingBar=el('progress');pageLoadingBar.setAttribute('aria-label','Loading page data');pageLoading.append(pageLoadingBar,el('p','Loading data from your server…'),el('small','This may take a moment on a NAS. The page will update when it is ready.'));content.append(pageLoading);
 (async()=>{await loadLang();await loadTaxonomy();try{if(location.pathname==='/setup'){document.body.classList.add('auth-screen');await setup()}else if(location.pathname==='/login')await login();else if(location.pathname==='/guide'&&typeof window.playarrGuidePage==='function')await window.playarrGuidePage();else if(location.pathname==='/recovery')await recoveryPage();else if(location.pathname==='/confirm-code')await confirmCodePage();else if(location.pathname==='/verify')await verifyPage();else if(location.pathname==='/activate'){try{await activatePage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/activate';else throw e}}else if(location.pathname==='/consoles'){try{await consolesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/consoles';else throw e}}else if(location.pathname==='/saves'){try{await savesPage()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login?next=/saves';else throw e}}else if(location.pathname==='/admin'){try{await admin()}catch(e){if(e.message.includes('login required')||e.message.includes('sign in'))location.href='/login';else throw e}}else await library()}catch(e){notify(e.message,true)}finally{pageLoading.remove()}})();

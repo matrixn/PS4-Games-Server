@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"ps4server/internal/config"
 	"testing"
+	"time"
 )
 
 func TestClientsTrackingAndAdminAPI(t *testing.T) {
@@ -37,12 +38,20 @@ func TestClientsTrackingAndAdminAPI(t *testing.T) {
 	sessReq.Header.Set("User-Agent", "Mozilla/5.0")
 	h.ServeHTTP(httptest.NewRecorder(), sessReq)
 
-	// 1. Anonymous visitor downloading public branded PKG via reverse proxy
+	// 1. Anonymous visitor downloading public branded PKG via reverse proxy (with CF-IPCountry)
 	pkgReq := httptest.NewRequest("GET", "/downloads/playarr-client-branded.pkg", nil)
 	pkgReq.RemoteAddr = "172.17.0.1:41234"
 	pkgReq.Header.Set("X-Forwarded-For", "91.200.30.40, 172.17.0.1")
+	pkgReq.Header.Set("CF-IPCountry", "RO")
 	pkgReq.Header.Set("User-Agent", "curl/8.5")
 	h.ServeHTTP(httptest.NewRecorder(), pkgReq)
+
+	// Simulate a completed 128 KB game download on the LAN PS4 IP.
+	dlReq := httptest.NewRequest("GET", "/pkg/games/god-of-war.pkg", nil)
+	dlReq.Header.Set("X-Forwarded-For", "192.168.0.215")
+	ad, finish := a.startActiveDownload(dlReq, "God of War", "CUSA07408", "game", "01.00", 128*1024)
+	ad.BytesSent.Add(128 * 1024)
+	finish()
 
 	// 2. PS4 app feed request (anonymous LAN IP)
 	feedReq := httptest.NewRequest("GET", "/feeds/games", nil)
@@ -98,9 +107,42 @@ func TestClientsTrackingAndAdminAPI(t *testing.T) {
 		t.Fatalf("console/sync failed: %d %s", sw.Code, sw.Body.String())
 	}
 
-	// Non-admin gets 403.
+	// Seed one stale offline IP (last seen 15 minutes ago) to verify online/offline status dots.
+	a.clientsMu.Lock()
+	a.loadClientsLocked()
+	oldTime := time.Now().UTC().Add(-15 * time.Minute).Format(time.RFC3339)
+	a.clients["203.0.113.99"] = &ClientRecord{
+		IP:        "203.0.113.99",
+		FirstSeen: oldTime,
+		LastSeen:  oldTime,
+	}
+	a.clientsDirty = true
+	a.saveClientsLocked()
+	a.clientsMu.Unlock()
+
+	// Non-admin gets 403 on admin clients API.
 	if w := request(t, h, "GET", "/api/v1/clients", nil, uc, ""); w.Code != 403 {
 		t.Fatalf("expected 403 for non-admin on /api/v1/clients, got %d", w.Code)
+	}
+
+	// Non-admin & public callers get aggregate online counts (web + PS4 app) from /api/v1/presence without leaking IPs.
+	pw := request(t, h, "GET", "/api/v1/presence", nil, uc, "")
+	if pw.Code != 200 {
+		t.Fatalf("expected 200 on /api/v1/presence for non-admin, got %d %s", pw.Code, pw.Body.String())
+	}
+	if bytes.Contains(pw.Body.Bytes(), []byte("192.168.0.215")) || bytes.Contains(pw.Body.Bytes(), []byte("viewer@example.com")) {
+		t.Fatalf("presence leaked private data: %s", pw.Body.String())
+	}
+	var pres struct {
+		OnlineWeb   int `json:"online_web"`
+		OnlinePS4   int `json:"online_ps4"`
+		OnlineTotal int `json:"online_total"`
+	}
+	if err := json.Unmarshal(pw.Body.Bytes(), &pres); err != nil {
+		t.Fatalf("decode presence: %v", err)
+	}
+	if pres.OnlineWeb < 1 || pres.OnlinePS4 < 2 || pres.OnlineTotal != pres.OnlineWeb+pres.OnlinePS4 {
+		t.Fatalf("expected web>=1 and ps4>=2 (paired + anonymous PS4 app), got %+v", pres)
 	}
 
 	aw := request(t, h, "GET", "/api/v1/clients", nil, cookie, csrf)
@@ -115,12 +157,17 @@ func TestClientsTrackingAndAdminAPI(t *testing.T) {
 			PS4Clients     int `json:"ps4_clients"`
 			PairedConsoles int `json:"paired_consoles"`
 			PKGDownloaders int `json:"pkg_downloaders"`
+			OnlineWeb      int `json:"online_web"`
+			OnlinePS4      int `json:"online_ps4"`
+			OnlineIPs      int `json:"online_ips"`
+			OnlineTotal    int `json:"online_total"`
 		} `json:"summary"`
 		Groups []struct {
 			Key            string         `json:"key"`
 			Anonymous      bool           `json:"anonymous"`
 			UserEmail      string         `json:"user_email"`
 			ActivatedCount int            `json:"activated_count"`
+			OnlineCount    int            `json:"online_count"`
 			IPs            []ClientRecord `json:"ips"`
 		} `json:"groups"`
 		Clients []ClientRecord `json:"clients"`
@@ -128,29 +175,35 @@ func TestClientsTrackingAndAdminAPI(t *testing.T) {
 	if err := json.Unmarshal(aw.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode /api/v1/clients: %v", err)
 	}
-	if resp.Summary.KnownUsers < 2 || resp.Summary.AnonymousIPs < 2 || resp.Summary.PKGDownloaders < 1 || resp.Summary.PairedConsoles != 1 {
+	if resp.Summary.KnownUsers < 2 || resp.Summary.AnonymousIPs < 2 || resp.Summary.PKGDownloaders < 1 || resp.Summary.PairedConsoles != 1 || resp.Summary.OnlinePS4 < 2 {
 		t.Fatalf("unexpected summary: %+v", resp.Summary)
 	}
-	var foundActivated, foundNotActivated, foundAnonPKG, foundAnonGroup bool
+	var foundActivated, foundNotActivated, foundAnonPKG, foundAnonGroup, foundStaleOffline bool
 	for _, rec := range resp.Clients {
-		if rec.IP == "82.77.10.20" && rec.ActivationStatus == "activated" && rec.Paired && rec.Firmware == "11.00" && rec.AppVersion == "r50.65" {
+		if rec.IP == "203.0.113.99" && !rec.Online {
+			foundStaleOffline = true
+		}
+		if rec.IP == "82.77.10.20" && rec.Online && rec.ActivationStatus == "activated" && rec.Paired && rec.Firmware == "11.00" && rec.AppVersion == "r50.65" {
 			foundActivated = true
 		}
-		if rec.IP == "10.0.0.55" && rec.UserEmail == "viewer@example.com" && rec.ActivationStatus == "not_activated" {
+		if rec.IP == "10.0.0.55" && rec.Online && rec.UserEmail == "viewer@example.com" && rec.ActivationStatus == "not_activated" {
 			foundNotActivated = true
 		}
-		if rec.IP == "91.200.30.40" && rec.ActivationStatus == "anonymous" && hasAction(rec.Actions, "client_pkg") {
+		if rec.IP == "91.200.30.40" && rec.Online && rec.ActivationStatus == "anonymous" && hasAction(rec.Actions, "client_pkg") && rec.Country == "RO" {
 			foundAnonPKG = true
+		}
+		if rec.IP == "192.168.0.215" && (rec.TotalDownloaded < 128*1024 || len(rec.Downloads) == 0 || rec.Downloads[0].Title != "God of War") {
+			t.Fatalf("expected recorded game download on 192.168.0.215, got %+v", rec)
 		}
 	}
 	for _, g := range resp.Groups {
-		if g.Anonymous && g.Key == "_anonymous" && len(g.IPs) >= 2 {
+		if g.Anonymous && g.Key == "_anonymous" && len(g.IPs) >= 2 && g.OnlineCount >= 2 {
 			foundAnonGroup = true
 		}
 	}
-	if !foundActivated || !foundNotActivated || !foundAnonPKG || !foundAnonGroup {
-		t.Fatalf("missing expected flags (activated=%v notActivated=%v anonPKG=%v anonGroup=%v): clients=%+v",
-			foundActivated, foundNotActivated, foundAnonPKG, foundAnonGroup, resp.Clients)
+	if !foundActivated || !foundNotActivated || !foundAnonPKG || !foundAnonGroup || !foundStaleOffline {
+		t.Fatalf("missing expected flags (activated=%v notActivated=%v anonPKG=%v anonGroup=%v staleOffline=%v): clients=%+v",
+			foundActivated, foundNotActivated, foundAnonPKG, foundAnonGroup, foundStaleOffline, resp.Clients)
 	}
 	if _, err := os.Stat(filepath.Join(a.initial.DataDir, "clients.json")); err != nil {
 		t.Fatalf("expected clients.json persisted on disk: %v", err)

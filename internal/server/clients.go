@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -10,37 +11,107 @@ import (
 	"ps4server/internal/storage"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	maxClientRecords  = 2000
-	clientFlushPeriod = 15 * time.Second
+	maxClientRecords   = 2000
+	maxDownloadsPerIP  = 20
+	minTrackedDownload = 64 * 1024 // Skip 4-byte Range probes and tiny errors.
+	clientFlushPeriod  = 15 * time.Second
+	clientOnlineWindow = 5 * time.Minute
 )
+
+// ClientDownloadRecord captures a single game/update/DLC/PKG transfer for an IP.
+type ClientDownloadRecord struct {
+	Title       string `json:"title"`
+	TitleID     string `json:"title_id,omitempty"`
+	Type        string `json:"type,omitempty"` // "game" | "update" | "dlc" | "client_pkg"
+	Version     string `json:"version,omitempty"`
+	Bytes       int64  `json:"bytes"`
+	TotalSize   int64  `json:"total_size,omitempty"`
+	DurationMs  int64  `json:"duration_ms"`
+	AvgSpeedBps int64  `json:"avg_speed_bps"`
+	Completed   bool   `json:"completed"`
+	At          string `json:"at"`
+}
+
+// ActiveDownload tracks an in-flight /pkg/ transfer for real-time speed display.
+type ActiveDownload struct {
+	id         uint64
+	IP         string
+	Country    string
+	UserName   string
+	UserEmail  string
+	DeviceName string
+	Title      string
+	TitleID    string
+	Type       string
+	Version    string
+	TotalSize  int64
+	StartedAt  time.Time
+	BytesSent  atomic.Int64
+}
+
+type countingResponseWriter struct {
+	http.ResponseWriter
+	bytes  *atomic.Int64
+	status int
+}
+
+func (w *countingResponseWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *countingResponseWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if n > 0 && w.bytes != nil {
+		w.bytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func (w *countingResponseWriter) Flush() {
+	if fl, ok := w.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (w *countingResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
 
 // ClientRecord stores persistent connection history for a single client IP.
 type ClientRecord struct {
-	IP               string   `json:"ip"`
-	FirstSeen        string   `json:"first_seen"`
-	LastSeen         string   `json:"last_seen"`
-	RequestCount     int64    `json:"request_count"`
-	LastPath         string   `json:"last_path,omitempty"`
-	UserAgent        string   `json:"user_agent,omitempty"`
-	IsPS4App         bool     `json:"is_ps4_app"`
-	LAN              bool     `json:"lan"`
-	DeviceID         string   `json:"device_id,omitempty"`
-	DeviceName       string   `json:"device_name,omitempty"`
-	Firmware         string   `json:"firmware,omitempty"`
-	AppVersion       string   `json:"app_version,omitempty"`
-	UserID           string   `json:"user_id,omitempty"`
-	UserEmail        string   `json:"user_email,omitempty"`
-	UserName         string   `json:"user_name,omitempty"`
-	UserRole         string   `json:"user_role,omitempty"`
-	UserProvider     string   `json:"user_provider,omitempty"`
-	LastLoginAt      string   `json:"last_login_at,omitempty"`
-	Actions          []string `json:"actions,omitempty"`
-	Paired           bool     `json:"paired"`
-	ActivationStatus string   `json:"activation_status,omitempty"` // "activated" | "other_user" | "not_activated" | "anonymous"
+	IP               string                 `json:"ip"`
+	Country          string                 `json:"country,omitempty"`
+	FirstSeen        string                 `json:"first_seen"`
+	LastSeen         string                 `json:"last_seen"`
+	RequestCount     int64                  `json:"request_count"`
+	LastPath         string                 `json:"last_path,omitempty"`
+	UserAgent        string                 `json:"user_agent,omitempty"`
+	IsPS4App         bool                   `json:"is_ps4_app"`
+	LAN              bool                   `json:"lan"`
+	DeviceID         string                 `json:"device_id,omitempty"`
+	DeviceName       string                 `json:"device_name,omitempty"`
+	Firmware         string                 `json:"firmware,omitempty"`
+	AppVersion       string                 `json:"app_version,omitempty"`
+	UserID           string                 `json:"user_id,omitempty"`
+	UserEmail        string                 `json:"user_email,omitempty"`
+	UserName         string                 `json:"user_name,omitempty"`
+	UserRole         string                 `json:"user_role,omitempty"`
+	UserProvider     string                 `json:"user_provider,omitempty"`
+	LastLoginAt      string                 `json:"last_login_at,omitempty"`
+	Actions          []string               `json:"actions,omitempty"`
+	TotalDownloaded  int64                  `json:"total_downloaded_bytes,omitempty"`
+	LastSpeedBps     int64                  `json:"last_speed_bps,omitempty"`
+	PeakSpeedBps     int64                  `json:"peak_speed_bps,omitempty"`
+	Downloads        []ClientDownloadRecord `json:"downloads,omitempty"`
+	Paired           bool                   `json:"paired"`
+	Online           bool                   `json:"online"`
+	ActivationStatus string                 `json:"activation_status,omitempty"` // "activated" | "other_user" | "not_activated" | "anonymous"
 }
 
 func requestClientIP(r *http.Request) string {
@@ -171,11 +242,171 @@ func (a *App) saveClientsLocked() {
 }
 
 func (a *App) flushClients() {
+	a.clientsWG.Wait()
 	a.clientsMu.Lock()
 	defer a.clientsMu.Unlock()
 	if a.clientsLoaded && a.clientsDirty {
 		a.saveClientsLocked()
 	}
+}
+
+func (a *App) maybeResolveClientCountry(ip, cfHeader string) {
+	if ip == "" || isPrivateOrLANIP(ip) {
+		return
+	}
+	if cf := strings.ToUpper(strings.TrimSpace(cfHeader)); len(cf) == 2 && cf != "XX" && cf != "T1" {
+		a.clientsMu.Lock()
+		a.loadClientsLocked()
+		if rec, ok := a.clients[ip]; ok && rec.Country != cf {
+			rec.Country = cf
+			a.clientsDirty = true
+		}
+		a.clientsMu.Unlock()
+		return
+	}
+	if a.ctx == nil || a.ctx.Err() != nil {
+		return
+	}
+	a.clientsMu.Lock()
+	if a.geoInflight == nil {
+		a.geoInflight = map[string]bool{}
+	}
+	if a.geoInflight[ip] {
+		a.clientsMu.Unlock()
+		return
+	}
+	if rec, ok := a.clients[ip]; ok && rec.Country != "" {
+		a.clientsMu.Unlock()
+		return
+	}
+	a.geoInflight[ip] = true
+	a.clientsMu.Unlock()
+
+	a.clientsWG.Add(1)
+	go func() {
+		defer a.clientsWG.Done()
+		defer func() {
+			a.clientsMu.Lock()
+			delete(a.geoInflight, ip)
+			a.clientsMu.Unlock()
+		}()
+		lctx, cancel := context.WithTimeout(a.ctx, 1800*time.Millisecond)
+		defer cancel()
+		cc := lookupIPCountry(lctx, ip)
+		if cc == "" || a.ctx.Err() != nil {
+			return
+		}
+		a.clientsMu.Lock()
+		a.loadClientsLocked()
+		if rec, ok := a.clients[ip]; ok && rec.Country == "" {
+			rec.Country = cc
+			a.clientsDirty = true
+			a.saveClientsLocked()
+		}
+		a.clientsMu.Unlock()
+	}()
+}
+
+func (a *App) startActiveDownload(r *http.Request, title, titleID, pkgType, version string, totalSize int64) (*ActiveDownload, func()) {
+	ip := requestClientIP(r)
+	if ip == "" || r.Method != "GET" {
+		return nil, func() {}
+	}
+	uid, uemail, uname, _, _, hasUser := a.peekSessionUser(r)
+	if title == "" {
+		title = filepath.Base(r.URL.Path)
+	}
+	ad := &ActiveDownload{
+		IP:        ip,
+		Title:     title,
+		TitleID:   titleID,
+		Type:      pkgType,
+		Version:   version,
+		TotalSize: totalSize,
+		StartedAt: time.Now(),
+	}
+	if hasUser {
+		ad.UserName = uname
+		ad.UserEmail = uemail
+		if ad.UserName == "" {
+			ad.UserName = uid
+		}
+	}
+	a.clientsMu.Lock()
+	a.loadClientsLocked()
+	a.nextDownloadID++
+	ad.id = a.nextDownloadID
+	if a.activeDownloads == nil {
+		a.activeDownloads = map[uint64]*ActiveDownload{}
+	}
+	if rec, ok := a.clients[ip]; ok {
+		ad.Country = rec.Country
+		ad.DeviceName = rec.DeviceName
+		if ad.UserEmail == "" {
+			ad.UserEmail = rec.UserEmail
+		}
+		if ad.UserName == "" {
+			ad.UserName = rec.UserName
+		}
+	}
+	a.activeDownloads[ad.id] = ad
+	a.clientsMu.Unlock()
+
+	finish := func() {
+		bytesSent := ad.BytesSent.Load()
+		dur := time.Since(ad.StartedAt)
+		durMs := dur.Milliseconds()
+		if durMs < 1 {
+			durMs = 1
+		}
+		a.clientsMu.Lock()
+		delete(a.activeDownloads, ad.id)
+		if bytesSent >= minTrackedDownload {
+			a.loadClientsLocked()
+			nowStr := time.Now().UTC().Format(time.RFC3339)
+			rec, ok := a.clients[ip]
+			if !ok {
+				rec = &ClientRecord{
+					IP:        ip,
+					FirstSeen: nowStr,
+					LAN:       isPrivateOrLANIP(ip),
+				}
+				a.clients[ip] = rec
+			}
+			avgBps := int64(float64(bytesSent) / dur.Seconds())
+			if avgBps < 0 || dur.Seconds() < 0.001 {
+				avgBps = bytesSent * 1000 / durMs
+			}
+			completed := totalSize > 0 && bytesSent >= (totalSize*98)/100
+			dl := ClientDownloadRecord{
+				Title:       title,
+				TitleID:     titleID,
+				Type:        pkgType,
+				Version:     version,
+				Bytes:       bytesSent,
+				TotalSize:   totalSize,
+				DurationMs:  durMs,
+				AvgSpeedBps: avgBps,
+				Completed:   completed,
+				At:          nowStr,
+			}
+			rec.TotalDownloaded += bytesSent
+			rec.LastSpeedBps = avgBps
+			if avgBps > rec.PeakSpeedBps {
+				rec.PeakSpeedBps = avgBps
+			}
+			rec.LastSeen = nowStr
+			rec.Actions = appendActionUnique(rec.Actions, "pkg")
+			rec.Downloads = append([]ClientDownloadRecord{dl}, rec.Downloads...)
+			if len(rec.Downloads) > maxDownloadsPerIP {
+				rec.Downloads = rec.Downloads[:maxDownloadsPerIP]
+			}
+			a.clientsDirty = true
+			a.saveClientsLocked()
+		}
+		a.clientsMu.Unlock()
+	}
+	return ad, finish
 }
 
 func (a *App) peekSessionUser(r *http.Request) (userID, email, name, role, provider string, ok bool) {
@@ -224,7 +455,6 @@ func (a *App) recordClientHit(r *http.Request) {
 	nowStr := now.Format(time.RFC3339)
 
 	a.clientsMu.Lock()
-	defer a.clientsMu.Unlock()
 	a.loadClientsLocked()
 	rec, exists := a.clients[ip]
 	isNew := !exists
@@ -263,10 +493,16 @@ func (a *App) recordClientHit(r *http.Request) {
 	beforeLen := len(rec.Actions)
 	rec.Actions = appendActionUnique(rec.Actions, action)
 	actionAdded := len(rec.Actions) != beforeLen
+	needCountry := rec.Country == "" && !rec.LAN
 
 	a.clientsDirty = true
 	if isNew || actionAdded || now.Sub(a.clientsLastSave) >= clientFlushPeriod {
 		a.saveClientsLocked()
+	}
+	a.clientsMu.Unlock()
+
+	if needCountry {
+		a.maybeResolveClientCountry(ip, r.Header.Get("CF-IPCountry"))
 	}
 }
 
@@ -286,7 +522,6 @@ func (a *App) recordClientUser(r *http.Request, userID, email, name, role, provi
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 
 	a.clientsMu.Lock()
-	defer a.clientsMu.Unlock()
 	a.loadClientsLocked()
 	rec, exists := a.clients[ip]
 	if !exists {
@@ -320,8 +555,14 @@ func (a *App) recordClientUser(r *http.Request, userID, email, name, role, provi
 		rec.LastPath = r.URL.Path
 		rec.Actions = appendActionUnique(rec.Actions, "login")
 	}
+	needCountry := rec.Country == "" && !rec.LAN
 	a.clientsDirty = true
 	a.saveClientsLocked()
+	a.clientsMu.Unlock()
+
+	if needCountry {
+		a.maybeResolveClientCountry(ip, r.Header.Get("CF-IPCountry"))
+	}
 }
 
 func (a *App) recordClientDevice(r *http.Request, deviceID, deviceName, firmware, appVersion, userID, userEmail, userName, userRole, userProvider, action string) {
@@ -331,7 +572,6 @@ func (a *App) recordClientDevice(r *http.Request, deviceID, deviceName, firmware
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	a.clientsMu.Lock()
-	defer a.clientsMu.Unlock()
 	a.loadClientsLocked()
 	rec, exists := a.clients[ip]
 	if !exists {
@@ -372,8 +612,14 @@ func (a *App) recordClientDevice(r *http.Request, deviceID, deviceName, firmware
 		rec.UserProvider = userProvider
 	}
 	rec.Actions = appendActionUnique(rec.Actions, action)
+	needCountry := rec.Country == "" && !rec.LAN
 	a.clientsDirty = true
 	a.saveClientsLocked()
+	a.clientsMu.Unlock()
+
+	if needCountry {
+		a.maybeResolveClientCountry(ip, r.Header.Get("CF-IPCountry"))
+	}
 }
 
 func hasAction(actions []string, target string) bool {
@@ -383,6 +629,152 @@ func hasAction(actions []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func isRecentISO(iso string, now time.Time, window time.Duration) bool {
+	if iso == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, iso)
+	if err != nil {
+		return false
+	}
+	diff := now.Sub(t)
+	return diff >= -time.Minute && diff <= window
+}
+
+func (a *App) touchOnlineUser(userID string) {
+	if userID == "" {
+		userID = "admin"
+	}
+	now := time.Now().UTC()
+	a.mu.Lock()
+	if a.onlineUsers == nil {
+		a.onlineUsers = map[string]time.Time{}
+	}
+	a.onlineUsers[userID] = now
+	cutoff := now.Add(-clientOnlineWindow)
+	for k, ts := range a.onlineUsers {
+		if ts.Before(cutoff) {
+			delete(a.onlineUsers, k)
+		}
+	}
+	a.mu.Unlock()
+}
+
+func (a *App) touchClientWebPresence(r *http.Request, uid, uemail, uname, urole, uprov string) {
+	ip := requestClientIP(r)
+	if ip == "" {
+		return
+	}
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+	a.clientsMu.Lock()
+	a.loadClientsLocked()
+	rec, exists := a.clients[ip]
+	if !exists {
+		rec = &ClientRecord{
+			IP:        ip,
+			FirstSeen: nowStr,
+			LAN:       isPrivateOrLANIP(ip),
+		}
+		a.clients[ip] = rec
+	}
+	rec.LastSeen = nowStr
+	rec.UserID = uid
+	if uemail != "" {
+		rec.UserEmail = uemail
+	}
+	if uname != "" {
+		rec.UserName = uname
+	}
+	if urole != "" {
+		rec.UserRole = urole
+	}
+	if uprov != "" {
+		rec.UserProvider = uprov
+	}
+	needCountry := rec.Country == "" && !rec.LAN
+	a.clientsDirty = true
+	if now.Sub(a.clientsLastSave) >= clientFlushPeriod {
+		a.saveClientsLocked()
+	}
+	a.clientsMu.Unlock()
+	if needCountry {
+		a.maybeResolveClientCountry(ip, r.Header.Get("CF-IPCountry"))
+	}
+}
+
+func (a *App) computeOnlineCounts() (onlineWeb, onlinePS4, onlineIPs, onlineTotal int) {
+	now := time.Now().UTC()
+	cutoff := now.Add(-clientOnlineWindow)
+
+	a.mu.Lock()
+	st := a.loadUsersStore()
+	webSet := map[string]bool{}
+	for k, ts := range a.onlineUsers {
+		if !ts.Before(cutoff) {
+			webSet[k] = true
+		} else {
+			delete(a.onlineUsers, k)
+		}
+	}
+	a.mu.Unlock()
+
+	ps4Set := map[string]bool{}
+	for _, d := range st.Devices {
+		if isRecentISO(d.LastSeen, now, clientOnlineWindow) {
+			ps4Set["dev:"+d.ID] = true
+		}
+	}
+
+	a.clientsMu.Lock()
+	a.loadClientsLocked()
+	activeIPs := map[string]bool{}
+	for _, ad := range a.activeDownloads {
+		if ad.IP != "" {
+			activeIPs[ad.IP] = true
+		}
+	}
+	for _, rec := range a.clients {
+		online := activeIPs[rec.IP] || isRecentISO(rec.LastSeen, now, clientOnlineWindow)
+		if !online {
+			continue
+		}
+		onlineIPs++
+		if rec.IsPS4App {
+			if rec.DeviceID != "" {
+				ps4Set["dev:"+rec.DeviceID] = true
+			} else {
+				ps4Set["ip:"+rec.IP] = true
+			}
+		} else if rec.UserID != "" {
+			webSet[rec.UserID] = true
+		}
+	}
+	a.clientsMu.Unlock()
+
+	onlineWeb = len(webSet)
+	onlinePS4 = len(ps4Set)
+	onlineTotal = onlineWeb + onlinePS4
+	return onlineWeb, onlinePS4, onlineIPs, onlineTotal
+}
+
+// presenceAPI returns public aggregate online counts (web users + PS4 console app clients)
+// without exposing any IPs, emails, or account identifiers.
+func (a *App) presenceAPI(w http.ResponseWriter, r *http.Request) {
+	if uid, uemail, uname, urole, uprov, ok := a.peekSessionUser(r); ok {
+		a.touchOnlineUser(uid)
+		a.touchClientWebPresence(r, uid, uemail, uname, urole, uprov)
+	}
+	onlineWeb, onlinePS4, onlineIPs, onlineTotal := a.computeOnlineCounts()
+	jsonOut(w, 200, map[string]any{
+		"online_window_sec": int(clientOnlineWindow.Seconds()),
+		"online_web":        onlineWeb,
+		"online_ps4":        onlinePS4,
+		"online_ips":        onlineIPs,
+		"online_total":      onlineTotal,
+	})
 }
 
 func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
@@ -455,7 +847,9 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 		UserRole         string           `json:"user_role,omitempty"`
 		UserProvider     string           `json:"user_provider,omitempty"`
 		IPCount          int              `json:"ip_count"`
+		OnlineCount      int              `json:"online_count"`
 		TotalRequests    int64            `json:"total_requests"`
+		TotalDownloaded  int64            `json:"total_downloaded_bytes"`
 		ActivatedCount   int              `json:"activated_count"`
 		LastSeen         string           `json:"last_seen"`
 		ActivatedDevices []map[string]any `json:"activated_devices,omitempty"`
@@ -464,17 +858,68 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 
 	a.clientsMu.Lock()
 	a.loadClientsLocked()
+
+	// Snapshot active live downloads with instantaneous MB/s speed.
+	activeOut := make([]map[string]any, 0, len(a.activeDownloads))
+	activeIPs := map[string]bool{}
+	now := time.Now().UTC()
+	for _, ad := range a.activeDownloads {
+		if ad.IP != "" {
+			activeIPs[ad.IP] = true
+		}
+		sent := ad.BytesSent.Load()
+		elapsed := now.Sub(ad.StartedAt).Seconds()
+		if elapsed < 0.1 {
+			elapsed = 0.1
+		}
+		speed := int64(float64(sent) / elapsed)
+		pct := 0
+		if ad.TotalSize > 0 {
+			pct = int((sent * 100) / ad.TotalSize)
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		country := ad.Country
+		if country == "" {
+			if rec, ok := a.clients[ad.IP]; ok {
+				country = rec.Country
+			}
+		}
+		activeOut = append(activeOut, map[string]any{
+			"ip":          ad.IP,
+			"country":     country,
+			"user_name":   ad.UserName,
+			"user_email":  ad.UserEmail,
+			"device_name": ad.DeviceName,
+			"title":       ad.Title,
+			"title_id":    ad.TitleID,
+			"type":        ad.Type,
+			"version":     ad.Version,
+			"bytes_sent":  sent,
+			"total_size":  ad.TotalSize,
+			"speed_bps":   speed,
+			"progress":    pct,
+			"elapsed_sec": int(elapsed),
+		})
+	}
+
 	clients := make([]ClientRecord, 0, len(a.clients))
 	groupMap := map[string]*userGroup{}
 	var anonGroup *userGroup
 	var totalReqs int64
+	var totalDownloaded int64
 	ps4Count := 0
 	anonCount := 0
 	pkgDownloaders := 0
 
 	for _, ptr := range a.clients {
 		rec := *ptr
+		if len(ptr.Downloads) > 0 {
+			rec.Downloads = append([]ClientDownloadRecord(nil), ptr.Downloads...)
+		}
 		rec.Paired = false
+		rec.Online = activeIPs[rec.IP] || isRecentISO(rec.LastSeen, now, clientOnlineWindow)
 		if rec.DeviceID != "" {
 			if d, ok := devByID[rec.DeviceID]; ok {
 				rec.Paired = true
@@ -487,7 +932,6 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 				if d.AppVersion != "" {
 					rec.AppVersion = d.AppVersion
 				}
-				// If IP has no user yet, inherit the device owner.
 				if rec.UserID == "" && d.UserID != "" {
 					rec.UserID = d.UserID
 				}
@@ -540,10 +984,11 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 		totalReqs += rec.RequestCount
+		totalDownloaded += rec.TotalDownloaded
 		if rec.IsPS4App {
 			ps4Count++
 		}
-		if hasAction(rec.Actions, "client_pkg") || hasAction(rec.Actions, "pkg") {
+		if hasAction(rec.Actions, "client_pkg") || hasAction(rec.Actions, "pkg") || len(rec.Downloads) > 0 {
 			pkgDownloaders++
 		}
 		clients = append(clients, rec)
@@ -557,7 +1002,11 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			anonGroup.IPCount++
+			if rec.Online {
+				anonGroup.OnlineCount++
+			}
 			anonGroup.TotalRequests += rec.RequestCount
+			anonGroup.TotalDownloaded += rec.TotalDownloaded
 			if rec.LastSeen > anonGroup.LastSeen {
 				anonGroup.LastSeen = rec.LastSeen
 			}
@@ -579,7 +1028,11 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 				groupMap[rec.UserID] = g
 			}
 			g.IPCount++
+			if rec.Online {
+				g.OnlineCount++
+			}
 			g.TotalRequests += rec.RequestCount
+			g.TotalDownloaded += rec.TotalDownloaded
 			if rec.LastSeen > g.LastSeen {
 				g.LastSeen = rec.LastSeen
 			}
@@ -614,18 +1067,28 @@ func (a *App) clientsAPI(w http.ResponseWriter, r *http.Request) {
 		groups = append(groups, anonGroup)
 	}
 
+	onlineWeb, onlinePS4, onlineIPs, onlineTotal := a.computeOnlineCounts()
+
 	jsonOut(w, 200, map[string]any{
 		"summary": map[string]any{
-			"total_ips":       len(clients),
-			"known_users":     len(groupMap),
-			"anonymous_ips":   anonCount,
-			"ps4_clients":     ps4Count,
-			"paired_consoles": len(pairedOut),
-			"pkg_downloaders": pkgDownloaders,
-			"total_requests":  totalReqs,
+			"total_ips":              len(clients),
+			"known_users":            len(groupMap),
+			"anonymous_ips":          anonCount,
+			"ps4_clients":            ps4Count,
+			"paired_consoles":        len(pairedOut),
+			"pkg_downloaders":        pkgDownloaders,
+			"active_downloads":       len(activeOut),
+			"online_web":             onlineWeb,
+			"online_ps4":             onlinePS4,
+			"online_ips":             onlineIPs,
+			"online_total":           onlineTotal,
+			"online_window_sec":      int(clientOnlineWindow.Seconds()),
+			"total_downloaded_bytes": totalDownloaded,
+			"total_requests":         totalReqs,
 		},
-		"groups":         groups,
-		"clients":        clients,
-		"paired_devices": pairedOut,
+		"active_downloads": activeOut,
+		"groups":           groups,
+		"clients":          clients,
+		"paired_devices":   pairedOut,
 	})
 }

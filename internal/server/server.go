@@ -104,6 +104,7 @@ type App struct {
 	engine          *scanner.Engine
 	token           string
 	sessions        map[string]session
+	onlineUsers     map[string]time.Time
 	attempts        map[string]attempt
 	captchas        map[string]captchaEntry
 	streamCache     map[string]cachedStream
@@ -118,10 +119,14 @@ type App struct {
 	apiLogs         []apiLogEntry
 	videoLogs       []videoLogEntry
 	clientsMu       sync.Mutex
+	clientsWG       sync.WaitGroup
 	clientsLoaded   bool
 	clientsDirty    bool
 	clientsLastSave time.Time
 	clients         map[string]*ClientRecord
+	geoInflight     map[string]bool
+	activeDownloads map[uint64]*ActiveDownload
+	nextDownloadID  uint64
 	ctx             context.Context
 	stop            context.CancelFunc
 	dataLock        *storage.Lock
@@ -140,7 +145,7 @@ func New(ctx context.Context, path string, c config.Config) (*App, error) {
 	ctx, stop := context.WithCancel(ctx)
 	e.Enricher = metadata.New()
 	e.RestoreMetadata(ctx, c)
-	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}, hlsActive: map[string]bool{}, hlsErr: map[string]string{}, taskStates: map[string]*taskStatus{}}
+	a := &App{cfg: c, initial: c, path: path, engine: e, ctx: ctx, stop: stop, dataLock: dataLock, sessions: map[string]session{}, onlineUsers: map[string]time.Time{}, attempts: map[string]attempt{}, streamCache: map[string]cachedStream{}, videoBusy: map[string]bool{}, hlsActive: map[string]bool{}, hlsErr: map[string]string{}, taskStates: map[string]*taskStatus{}}
 	if !c.Configured {
 		a.token = config.Token()
 	}
@@ -480,7 +485,7 @@ func (a *App) Handler(downloadOnly bool) http.Handler {
 		defer func() {
 			a.recordClientHit(r)
 			p := r.URL.Path
-			if p == "/api/v1/logs" || p == "/api/v1/api-logs" || p == "/api/v1/library/status" || p == "/api/v1/status" || p == "/health" {
+			if p == "/api/v1/logs" || p == "/api/v1/api-logs" || p == "/api/v1/library/status" || p == "/api/v1/status" || p == "/api/v1/presence" || p == "/health" {
 				return
 			}
 			if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/video/") || strings.HasPrefix(p, "/pkg/") || strings.HasPrefix(p, "/feeds/") {
@@ -831,6 +836,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.savesListOrDelete(w, r)
 		return
 	}
+	if route == "presence" && r.Method == "GET" {
+		a.presenceAPI(w, r)
+		return
+	}
 	if route == "auth/login" && r.Method == "POST" {
 		a.login(w, r)
 		return
@@ -839,6 +848,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fail(w, 401, "login required")
 		return
+	}
+	if !s.Setup {
+		a.touchOnlineUser(s.UserID)
 	}
 	if r.Method != "GET" && r.Method != "HEAD" && !csrf(r, s) {
 		fail(w, 403, "CSRF token required")
@@ -3255,7 +3267,13 @@ func (a *App) download(w http.ResponseWriter, r *http.Request) {
 			if r.Method == "GET" && r.Header.Get("Range") == "" {
 				go a.recordHistory("/pkg/"+rel, r.RemoteAddr)
 			}
-			serveFile(w, r, v.Root, v.Relative)
+			ad, finish := a.startActiveDownload(r, v.Package.Title, v.Package.TitleID, v.Category, v.Package.Version, v.Size)
+			defer finish()
+			outW := w
+			if ad != nil {
+				outW = &countingResponseWriter{ResponseWriter: w, bytes: &ad.BytesSent, status: 200}
+			}
+			serveFile(outW, r, v.Root, v.Relative)
 			return
 		}
 		http.NotFound(w, r)

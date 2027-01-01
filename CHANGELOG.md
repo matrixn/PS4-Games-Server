@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.65
+
+- Upgrade **Connected Consoles & IPs** (`internal/server/clients.go`, **System → Clients**) with **country flags**, **live active downloads**, **transfer speed (MB/s)**, and **per-IP downloaded game history**:
+  - Resolves country codes asynchronously via `CF-IPCountry` header or cached `lookupIPCountry()` (tracked by `sync.WaitGroup` and stopped cleanly on `Close()`).
+  - Wraps `/pkg/` and `/downloads/playarr-client*.pkg` responses with an atomic `countingResponseWriter` to report live in-flight speed (`MB/s`), progress percentage, and completed download history (title, `TITLE_ID`, version, bytes, avg/peak speed, timestamp; last 20 transfers per IP).
+  - Added **Active Downloads Live** panel (auto-refresh every 3s while downloading), country flag badges (`🇷🇴 RO`, `LAN`), **Bandwidth / Speed** column, expandable per-IP **Downloaded Games** list, and `online` / `active downloads` / `total bandwidth` KPI cards.
+  - Added green/red **online status dots** next to every IP and user group in **System → Clients** (plus an **Online now** filter; 5-minute active window or in-flight download).
+  - Added public aggregate **`GET /api/v1/presence`** endpoint and a live **online counter** next to the Playarr version in the page footer and sidebar footer (visible for all users, admin or not), counting both **logged-in web users** and **PS4 console app clients** (paired and anonymous).
+
 ## 0.2.64
 
 - Release bump to verify automated Watchtower HTTPS webhook deployment after GitHub Actions publishes `ghcr.io/matrixn/ps4-games-server:0.2.64`.

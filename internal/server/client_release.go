@@ -573,7 +573,7 @@ func (a *App) clientReleaseDownload(w http.ResponseWriter, r *http.Request) {
 	if branded {
 		target = st.BrandedLocalFile
 	}
-	p, _, ready := a.localPKGFilePath(c, target)
+	p, sz, ready := a.localPKGFilePath(c, target)
 	if !ready {
 		fail(w, 404, "Client PKG is not cached on this server yet. Ask an administrator to run 'Sync Latest Playarr Client PKG (GitHub)' under Tasks, or download from GitHub.")
 		return
@@ -581,7 +581,13 @@ func (a *App) clientReleaseDownload(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(p)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "")))
-	serveFile(w, r, filepath.Dir(p), name)
+	ad, finish := a.startActiveDownload(r, name, "PGIN00001", "client_pkg", st.Tag, sz)
+	defer finish()
+	outW := w
+	if ad != nil {
+		outW = &countingResponseWriter{ResponseWriter: w, bytes: &ad.BytesSent, status: 200}
+	}
+	serveFile(outW, r, filepath.Dir(p), name)
 }
 
 func countryToGuideLang(cc string) string {
