@@ -437,16 +437,7 @@
     const btn = h('a', 'guide-cta-btn', tr.ctaBtn);
     btn.href = '/guide?lang=' + encodeURIComponent(langInfo.lang);
 
-    const flags = h('div', 'guide-cta-flags');
-    for (const [code, label] of LANG_META) {
-      const a = h('a', 'guide-flag-mini' + (code === langInfo.lang ? ' active' : ''));
-      a.href = '/guide?lang=' + code;
-      a.title = label;
-      a.innerHTML = FLAGS[code];
-      flags.append(a);
-    }
-
-    card.append(glowBadge, title, body, fan, relPill, btn, flags);
+    card.append(glowBadge, title, body, fan, relPill, btn);
 
     fetch('/api/v1/client/release', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
       if (!d) return;
@@ -501,6 +492,7 @@
         b.onclick = () => {
           localStorage.setItem('playarr_guide_lang', code);
           localStorage.setItem('ps4_ui_lang', code);
+          localStorage.setItem('ps4_ui_lang_manual', '1');
           langInfo = { lang: code, detected: false, country: '' };
           const url = new URL(location.href);
           url.searchParams.set('lang', code);

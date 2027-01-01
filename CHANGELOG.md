@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.74
+
+- Upgrade multilingual UX across public & admin pages (`internal/server/ui/i18n.js`, `guide.js`, `style.css`):
+  - Use razor-sharp inline vector **SVG flags** (matching `/guide`) at full opacity with **2-letter codes (`EN`, `RO`, `ES`, `FR`, `DE`, `IT`)** on all public pages.
+  - Remove the miniature flag row from the bottom of the Setup Guide CTA card on `/login`.
+  - Switch the logged-in / admin top banner selector to a **compact dropdown** matching the banner color (`var(--ps-blue)`), showing only the active flag + 2-letter code.
+  - Keep first-visit IP auto-detection and prioritize explicit visitor selections (`ps4_ui_lang_manual` in `localStorage`) across every page.
+  - Add exact-phrase DOM translation (`PHRASES` + throttled `MutationObserver`) covering admin headings, tables, buttons, KPI labels, tabs, and filter options across all 6 languages.
+
 ## 0.2.73
 
 - Add site-wide 6-language **i18n** (`en`, `ro`, `es`, `fr`, `de`, `it`, `internal/server/ui/i18n.js`, served at `/i18n.js`):
