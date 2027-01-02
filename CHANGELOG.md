@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.83
+
+- Updated official **`playarr-icon.png`** to the new **Sarmizegetusa Draco Hybrid** logo and harmonized the Web UI palette (`internal/server/ui/style.css`) with the unified **Obsidian Slate + Dacian Gold (`#d4a857`) + Electric Cyan (`#38bdf8`)** design system (replacing the rainbow icon ring with a gold + cyan electric pulse).
+
 ## 0.2.82
 
 - Implement live **TorBox API v1** cloud storage support alongside **Feral Hosting / Remote HTTP** (`internal/server/torbox.go`, `cloud.go`, `cloud_enrich.go`, `cloud_test.go`, `ui/app.js`, `README.md`):

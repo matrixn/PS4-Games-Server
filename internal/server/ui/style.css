@@ -1,20 +1,21 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 :root {
   color-scheme: dark;
-  --ps-blue: #0070D1;
-  --ps-blue-dark: #003791;
-  --ps-blue-glow: rgba(0, 112, 209, 0.22);
-  --bg: #12161f;
-  --bg-elevated: #181d28;
-  --sidebar: #151a24;
-  --panel: #1d2330;
-  --panel-hover: #252c3c;
-  --line: #2b3344;
-  --ink: #e8edf5;
-  --muted: #8b95a7;
-  --accent: #0088ff;
-  --accent-hover: #209aff;
-  --accent-tint: rgba(0, 112, 209, 0.18);
+  --ps-blue: #163d63;
+  --ps-blue-dark: #0a1422;
+  --ps-gold: #d4a857;
+  --ps-blue-glow: rgba(56, 189, 248, 0.22);
+  --bg: #070c14;
+  --bg-elevated: #0d1624;
+  --sidebar: #0a111c;
+  --panel: #101b2b;
+  --panel-hover: #17273e;
+  --line: #22354d;
+  --ink: #f4f7fa;
+  --muted: #8fa3b8;
+  --accent: #38bdf8;
+  --accent-hover: #56c9fb;
+  --accent-tint: rgba(56, 189, 248, 0.14);
   --success: #27c24c;
   --warning: #f0ad4e;
   --danger: #f05050;
@@ -72,8 +73,8 @@ a:hover { text-decoration: underline; }
   content: "";
   position: absolute;
   inset: -50%;
-  background: conic-gradient(#ff2a6d, #ff9900, #ffe600, #00e676, #00b0ff, #7c4dff, #ff2a6d);
-  animation: playarrSpin 3.2s linear infinite;
+  background: conic-gradient(#d4a857, #d4a857 55%, #38bdf8 78%, #d4a857);
+  animation: playarrSpin 4.5s linear infinite;
   z-index: -2;
 }
 .brand-icon::after {
