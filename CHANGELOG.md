@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.85
+
+- Fix `SOURCE_MAP.md` alphabetical ordering for `internal/server/torbox.go` so `go run ./tools/source-map.go -check` passes in CI.
+
 ## 0.2.84
 
 - Finish unifying the **Obsidian Slate + Dacian Gold (`#d4a857`) + Electric Cyan (`#38bdf8`)** palette across all remaining Web UI elements (`internal/server/ui/style.css`), HTML email templates (`internal/server/email_templates.go`), and the PS4 HLS video player (`internal/server/server.go`).

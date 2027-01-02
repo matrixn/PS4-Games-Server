@@ -68,7 +68,6 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/clients_test.go`
 - `internal/server/cloud.go`
 - `internal/server/cloud_enrich.go`
-- `internal/server/torbox.go`
 - `internal/server/cloud_test.go`
 - `internal/server/contact.go`
 - `internal/server/contact_test.go`
@@ -82,6 +81,7 @@ See [architecture](docs/architecture.md) for entrypoints, routes, tests and data
 - `internal/server/invites.go`
 - `internal/server/server.go`
 - `internal/server/server_test.go`
+- `internal/server/torbox.go`
 - `internal/server/ui/LEAFLET_LICENSE.txt`
 - `internal/server/ui/analytics.js`
 - `internal/server/ui/app.js`
