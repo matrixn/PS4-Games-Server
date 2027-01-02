@@ -38,15 +38,21 @@ var (
 
 // CloudFileEntry holds one discovered remote PKG file (e.g. from Feral Hosting Nginx).
 type CloudFileEntry struct {
-	RelPath     string `json:"rel_path"`
-	Name        string `json:"name"`
-	TitleID     string `json:"title_id,omitempty"`
-	Type        string `json:"type"` // "game" | "update" | "dlc"
-	Version     string `json:"version,omitempty"`
-	Firmware    string `json:"min_fw,omitempty"`
-	SizeBytes   int64  `json:"size_bytes"`
-	Category    string `json:"category"`
-	Downloading bool   `json:"downloading,omitempty"`
+	RelPath     string         `json:"rel_path"`
+	Name        string         `json:"name"`
+	TitleID     string         `json:"title_id,omitempty"`
+	ContentID   string         `json:"content_id,omitempty"`
+	Region      string         `json:"region,omitempty"`
+	Type        string         `json:"type"` // "game" | "update" | "dlc"
+	Version     string         `json:"version,omitempty"`
+	Firmware    string         `json:"min_fw,omitempty"`
+	SizeBytes   int64          `json:"size_bytes"`
+	Category    string         `json:"category"`
+	Downloading bool           `json:"downloading,omitempty"`
+	Inspected   bool           `json:"inspected,omitempty"`
+	CoverFile   string         `json:"cover_file,omitempty"`
+	PkgMeta     *ps4.PkgMeta   `json:"pkg_meta,omitempty"`
+	IGDB        map[string]any `json:"igdb,omitempty"`
 }
 
 func classifyCloudFilename(raw string) (matched bool, downloading bool, cleanPkgName string) {
@@ -413,19 +419,46 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 			fwPtr = &fw
 		}
 		fm := ps4.ParseFilename("cloud", f.RelPath, f.Type)
+		var cidPtr *string
+		if f.ContentID != "" {
+			cid := f.ContentID
+			cidPtr = &cid
+		}
+		var coverPtr *string
+		if f.CoverFile != "" {
+			cu := origin + "/covers/" + f.CoverFile
+			coverPtr = &cu
+		}
+		region := f.Region
+		if region == "" {
+			region = "Cloud"
+		}
+		igdbObj := map[string]any{}
+		for k, v := range f.IGDB {
+			igdbObj[k] = v
+		}
+		igdbObj["source"] = "cloud"
+		igdbObj["provider"] = c.Cloud.Provider
+		// Fall back to IGDB cover URL when no embedded icon0.png was extracted.
+		if coverPtr == nil {
+			if rawCover, ok := igdbObj["cover_url"].(string); ok && strings.TrimSpace(rawCover) != "" {
+				cu := strings.TrimSpace(rawCover)
+				coverPtr = &cu
+			}
+		}
 		rec := scanner.Record{
-			Region:   "Cloud",
-			TitleID:  tidPtr,
-			Type:     f.Type,
-			Name:     f.Name,
-			Version:  f.Version,
-			Size:     strconv.FormatInt(f.SizeBytes, 10),
-			Firmware: fwPtr,
-			FileInfo: &fm,
-			IGDB: map[string]any{
-				"source":   "cloud",
-				"provider": c.Cloud.Provider,
-			},
+			Region:    region,
+			TitleID:   tidPtr,
+			ContentID: cidPtr,
+			Type:      f.Type,
+			Name:      f.Name,
+			Version:   f.Version,
+			Size:      strconv.FormatInt(f.SizeBytes, 10),
+			Firmware:  fwPtr,
+			CoverURL:  coverPtr,
+			FileInfo:  &fm,
+			PkgMeta:   f.PkgMeta,
+			IGDB:      igdbObj,
 		}
 		cat.Data[pkgURL] = rec
 		out[catName] = cat
@@ -681,19 +714,29 @@ func (a *App) cloudScanAPI(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "enable cloud storage and set base_url first")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), cloudScanTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
 	files, total, err := scanCloudSource(ctx, c.Cloud)
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	a.mu.Lock()
 	cache := a.loadCloudCacheLocked()
+	prevFiles := append([]CloudFileEntry(nil), cache.Files...)
+	a.mu.Unlock()
 	if err != nil {
+		a.mu.Lock()
 		cache.LastError = err.Error()
 		_ = a.saveCloudCacheLocked(cache)
 		a.mu.Unlock()
 		fail(w, 502, "Cloud scan failed: "+err.Error())
 		return
 	}
+	// Enrich ready cloud PKGs via HTTP Range (param.sfo + icon0.png) and IGDB (covers, screenshots, trailers, descriptions).
+	files = a.enrichCloudFiles(ctx, c, files, prevFiles)
+	total = 0
+	for _, f := range files {
+		total += f.SizeBytes
+	}
+	a.mu.Lock()
 	cache = CloudCatalogCache{
 		ScannedAt:  nowStr,
 		Provider:   c.Cloud.Provider,

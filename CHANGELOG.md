@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.77
+
+- Add **HTTP Range Remote PKG Inspection + IGDB Enrichment** for **Cloud Storage / Feral Hosting** (`internal/server/cloud_enrich.go`, zero SSH/SFTP required):
+  - Uses `httpRangeReaderAt` (`HTTP 206 Partial Content`) with existing `ps4.Parse` to read official PS4 `TITLE`, `TITLE_ID`, `CONTENT_ID`, `APP_VER`, `min_fw`, languages, SDK version, changelog, and extract embedded **`icon0.png`** covers directly to `<DataDir>/covers/cloud-<hash>.png` without downloading full multi-GB PKGs.
+  - Passes ready cloud packages through Playarr's existing **IGDB Enricher** so cloud games automatically receive HD covers, backdrops, screenshots, YouTube trailers, summaries, genres, ratings, and developers/publishers.
+  - Caches inspected headers/covers/metadata in `cloud_catalog.json` so subsequent scans are instant.
+
 ## 0.2.76
 
 - Detect in-progress cloud downloads (`.pkg.part` and `.pkg.!qb`) in **Settings → Cloud Storage** (`internal/server/cloud.go`, `internal/server/ui/app.js`):
