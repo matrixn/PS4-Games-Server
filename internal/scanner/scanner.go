@@ -87,6 +87,7 @@ type Engine struct {
 	catalogMu       sync.Mutex
 	favorites       map[string]bool
 	exclusions      map[string]bool
+	rusVariantKeys  map[string]bool
 	catalogKey      string
 	catalogRevision uint64
 	published       map[string]Catalog
@@ -281,6 +282,15 @@ func (e *Engine) run(ctx context.Context, c config.Config, force bool) (result e
 					return nil
 				}
 				if strings.EqualFold(filepath.Ext(p), ".pkg") {
+					if ps4.ShouldIgnoreFilename(p) {
+						e.mu.Lock()
+						if e.rusVariantKeys == nil {
+							e.rusVariantKeys = map[string]bool{}
+						}
+						e.rusVariantKeys[ps4.VariantMatchKey(p)] = true
+						e.mu.Unlock()
+						return nil
+					}
 					paths = append(paths, p)
 				}
 				return nil
@@ -632,8 +642,38 @@ func (e *Engine) catalogsLocked(c config.Config) map[string]Catalog {
 	}
 	entries := append([]Cached{}, e.state.Entries...)
 	meta := e.metadata
+	ruKeys := map[string]bool{}
+	for k, v := range e.rusVariantKeys {
+		ruKeys[k] = v
+	}
 	e.mu.RUnlock()
 	cats := Catalogs(c, entries, meta)
+	if len(ruKeys) > 0 {
+		for _, v := range entries {
+			if !ruKeys[ps4.VariantMatchKey(v.Relative)] {
+				continue
+			}
+			cat, ok := cats[v.Category]
+			if !ok {
+				continue
+			}
+			pkgURL := PackageURL(c, v)
+			if rec, exists := cat.Data[pkgURL]; exists {
+				if rec.FileInfo != nil {
+					fi := *rec.FileInfo
+					fi.Tags = append(fi.Tags, "RUS variant")
+					rec.FileInfo = &fi
+				}
+				ig := map[string]any{}
+				for k, val := range rec.IGDB {
+					ig[k] = val
+				}
+				ig["has_rus_variant"] = true
+				rec.IGDB = ig
+				cat.Data[pkgURL] = rec
+			}
+		}
+	}
 	applyPreferences(c, cats, entries, e.favorites, e.exclusions)
 	e.published = cats
 	e.catalogKey = cacheKey

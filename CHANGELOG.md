@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.78
+
+- Ignore Russian-only bracketed releases (`[RUS]` / `[Rus]`, case-insensitive) in both **internal NAS scanning** (`internal/scanner/scanner.go`) and **Cloud Storage scanning** (`internal/server/cloud.go`) via shared `ps4.ShouldIgnoreFilename()` (`internal/ps4/filename.go`), while keeping `[Eng]`, `[MULTI]`, and `[MULTI+RUS]` packages indexed normally and tagging matching non-Russian siblings with **`has_rus_variant`** / **`RU variant`** header chip when an ignored `[RUS]` copy exists on disk/cloud.
+
 ## 0.2.77
 
 - Add **HTTP Range Remote PKG Inspection + IGDB Enrichment** for **Cloud Storage / Feral Hosting** (`internal/server/cloud_enrich.go`, zero SSH/SFTP required):

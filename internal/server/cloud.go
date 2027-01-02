@@ -38,24 +38,28 @@ var (
 
 // CloudFileEntry holds one discovered remote PKG file (e.g. from Feral Hosting Nginx).
 type CloudFileEntry struct {
-	RelPath     string         `json:"rel_path"`
-	Name        string         `json:"name"`
-	TitleID     string         `json:"title_id,omitempty"`
-	ContentID   string         `json:"content_id,omitempty"`
-	Region      string         `json:"region,omitempty"`
-	Type        string         `json:"type"` // "game" | "update" | "dlc"
-	Version     string         `json:"version,omitempty"`
-	Firmware    string         `json:"min_fw,omitempty"`
-	SizeBytes   int64          `json:"size_bytes"`
-	Category    string         `json:"category"`
-	Downloading bool           `json:"downloading,omitempty"`
-	Inspected   bool           `json:"inspected,omitempty"`
-	CoverFile   string         `json:"cover_file,omitempty"`
-	PkgMeta     *ps4.PkgMeta   `json:"pkg_meta,omitempty"`
-	IGDB        map[string]any `json:"igdb,omitempty"`
+	RelPath       string         `json:"rel_path"`
+	Name          string         `json:"name"`
+	TitleID       string         `json:"title_id,omitempty"`
+	ContentID     string         `json:"content_id,omitempty"`
+	Region        string         `json:"region,omitempty"`
+	Type          string         `json:"type"` // "game" | "update" | "dlc"
+	Version       string         `json:"version,omitempty"`
+	Firmware      string         `json:"min_fw,omitempty"`
+	SizeBytes     int64          `json:"size_bytes"`
+	Category      string         `json:"category"`
+	Downloading   bool           `json:"downloading,omitempty"`
+	HasRusVariant bool           `json:"has_rus_variant,omitempty"`
+	Inspected     bool           `json:"inspected,omitempty"`
+	CoverFile     string         `json:"cover_file,omitempty"`
+	PkgMeta       *ps4.PkgMeta   `json:"pkg_meta,omitempty"`
+	IGDB          map[string]any `json:"igdb,omitempty"`
 }
 
 func classifyCloudFilename(raw string) (matched bool, downloading bool, cleanPkgName string) {
+	if ps4.ShouldIgnoreFilename(raw) {
+		return false, false, raw
+	}
 	low := strings.ToLower(raw)
 	switch {
 	case strings.HasSuffix(low, ".pkg"):
@@ -313,6 +317,7 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 	queue := []dirJob{{rel: "", depth: 0}}
 	visitedDirs := map[string]bool{"": true}
 	seenFiles := map[string]bool{}
+	ignoredRusKeys := map[string]bool{}
 	var files []CloudFileEntry
 	var total int64
 	dirCount := 0
@@ -360,6 +365,9 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 				continue
 			}
 			if matched, _, _ := classifyCloudFilename(unesc); !matched {
+				if ps4.ShouldIgnoreFilename(unesc) {
+					ignoredRusKeys[ps4.VariantMatchKey(unesc)] = true
+				}
 				continue
 			}
 			relFile := strings.TrimLeft(cur.rel+unesc, "/")
@@ -373,6 +381,11 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 			if len(files) >= cloudMaxFiles {
 				break
 			}
+		}
+	}
+	for i := range files {
+		if ignoredRusKeys[ps4.VariantMatchKey(files[i].RelPath)] {
+			files[i].HasRusVariant = true
 		}
 	}
 	return files, total, nil
@@ -439,6 +452,10 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 		}
 		igdbObj["source"] = "cloud"
 		igdbObj["provider"] = c.Cloud.Provider
+		if f.HasRusVariant {
+			igdbObj["has_rus_variant"] = true
+			fm.Tags = append(fm.Tags, "RUS variant")
+		}
 		// Fall back to IGDB cover URL when no embedded icon0.png was extracted.
 		if coverPtr == nil {
 			if rawCover, ok := igdbObj["cover_url"].(string); ok && strings.TrimSpace(rawCover) != "" {

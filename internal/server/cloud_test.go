@@ -19,6 +19,9 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 			_, _ = w.Write([]byte(`<html><body>
 <a href="../">../</a>
 <a href="God_of_War_CUSA07408_v01.00.pkg">God_of_War_CUSA07408_v01.00.pkg</a> 01-Jan-2027 12:00 40G
+<a href="GameName-DLPH00000_[Rus].pkg">GameName-DLPH00000_[Rus].pkg</a> 01-Jan-2027 12:00 10G
+<a href="GameName-DLPH00000_[Eng].pkg">GameName-DLPH00000_[Eng].pkg</a> 01-Jan-2027 12:00 10G
+<a href="GameName-DLPH00000_[MULTI+RUS].pkg">GameName-DLPH00000_[MULTI+RUS].pkg</a> 01-Jan-2027 12:00 10G
 <a href="Elden_Ring_CUSA18723_v01.00.pkg.part">Elden_Ring_CUSA18723_v01.00.pkg.part</a> 01-Jan-2027 12:01 12G
 <a href="updates/">updates/</a> 01-Jan-2027 12:00 -
 </body></html>`))
@@ -60,7 +63,7 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 	tw := request(t, h, "POST", "/api/v1/cloud/test", map[string]any{
 		"base_url": feral.URL + "/user/games/",
 	}, cookie, csrf)
-	if tw.Code != 200 || !strings.Contains(tw.Body.String(), `"file_count":2`) || !strings.Contains(tw.Body.String(), `"downloading_count":1`) {
+	if tw.Code != 200 || !strings.Contains(tw.Body.String(), `"file_count":4`) || !strings.Contains(tw.Body.String(), `"downloading_count":1`) {
 		t.Fatalf("cloud/test failed: %d %s", tw.Code, tw.Body.String())
 	}
 
@@ -76,7 +79,7 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 
 	// 3. Scan cloud catalog
 	sw := request(t, h, "POST", "/api/v1/cloud/scan", map[string]any{}, cookie, csrf)
-	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"file_count":2`) || !strings.Contains(sw.Body.String(), `"downloading_count":1`) {
+	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"file_count":4`) || !strings.Contains(sw.Body.String(), `"downloading_count":1`) {
 		t.Fatalf("cloud/scan failed: %d %s", sw.Code, sw.Body.String())
 	}
 
@@ -91,8 +94,14 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 	if err := json.Unmarshal(fw.Body.Bytes(), &feed); err != nil {
 		t.Fatal(err)
 	}
-	if len(feed.DATA) != 2 {
-		t.Fatalf("expected 2 cloud games in /feeds/games, got %d: %v", len(feed.DATA), feed.DATA)
+	if len(feed.DATA) != 4 {
+		t.Fatalf("expected 4 cloud games in /feeds/games (excluding [Rus] and .pkg.part), got %d: %v", len(feed.DATA), feed.DATA)
+	}
+	if strings.Contains(strings.ToLower(fw.Body.String()), "[rus]") {
+		t.Fatalf("expected [Rus] package excluded from /feeds/games, got %s", fw.Body.String())
+	}
+	if !strings.Contains(fw.Body.String(), `"has_rus_variant":true`) {
+		t.Fatalf("expected [Eng] sibling marked with has_rus_variant=true, got %s", fw.Body.String())
 	}
 
 	// 5. /cloud/pkg/... issues HTTP 302 direct redirect to Feral with ?token=secret123 (0 MB NAS traffic)

@@ -44,6 +44,8 @@ var (
 	reTokenTID      = regexp.MustCompile(`(?i)(?:^|[\s._-])([A-Z]{4}\d{5})(?:$|[\s._-])`)
 	reKnownGroup    = regexp.MustCompile(`(?i)(?:^|[\s._-])(CyB1K|DUPLEX|Opoisso893|Fugazi|UNLiMiTED|MorpheusGames)(?:$|[\s._-])`)
 	reLangToken     = regexp.MustCompile(`(?i)(?:^|[\s._-])(rus|eng|fre|fr|ger|de|spa|es|ita|it|por|pt|pol|pl|jpn|ukr|rom)(?:$|[\s._-])`)
+	reRusOnlyTag    = regexp.MustCompile(`(?i)\[rus\]`)
+	reBracketAnyTag = regexp.MustCompile(`\[[^\]]*\]`)
 	reMultiSpace    = regexp.MustCompile(`\s+`)
 )
 
@@ -109,6 +111,24 @@ func appendUnique(list []string, val string) []string {
 
 // ParseFilename extracts structured metadata from a package's relative path and filename.
 // mapping is optional (e.g. "games"). pkgType is "game", "update", "dlc", or "unknown".
+// ShouldIgnoreFilename returns true for Russian-only bracketed releases (e.g. [RUS], [Rus])
+// while preserving multi-language releases like [MULTI+RUS], [Eng], or [MULTI].
+func ShouldIgnoreFilename(name string) bool {
+	return reRusOnlyTag.MatchString(name)
+}
+
+// VariantMatchKey strips bracketed language tags and extensions so Game_[Eng].pkg and Game_[Rus].pkg
+// map to the same normalized key for cross-referencing ignored Russian variants.
+func VariantMatchKey(p string) string {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(p, "\\", "/")))
+	base = strings.TrimSuffix(base, ".part")
+	base = strings.TrimSuffix(base, ".!qb")
+	base = strings.TrimSuffix(base, ".pkg")
+	base = reBracketAnyTag.ReplaceAllString(base, "")
+	base = strings.Trim(base, " _-.")
+	return reMultiSpace.ReplaceAllString(base, " ")
+}
+
 func ParseFilename(mapping, relative, pkgType string) FileMeta {
 	rel := strings.ReplaceAll(relative, "\\", "/")
 	rel = strings.TrimPrefix(rel, "/")

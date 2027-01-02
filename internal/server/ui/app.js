@@ -554,6 +554,11 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
  if(buildDate)addChip(`${t('inspect.build_date','Build')}: ${buildDate}`,'info-chip',isPkgField('build_date',true));
  const sdkVer=metadata.sdk_version||pkgMeta.sdk_version;
  if(sdkVer)addChip(`SDK ${sdkVer}`,'info-chip',isPkgField('sdk_version',true));
+ if(metadata.has_rus_variant||(game.file_info?.tags||[]).includes('RUS variant')){
+  const ruChip=el('span','RU variant','info-chip');
+  ruChip.title='An ignored [RUS] package for this game is also present on disk/cloud (kept for seeding).';
+  chips.append(ruChip);
+ }
  const pLevel=metadata.parental_level||pkgMeta.parental_level;
  if(pLevel)addChip(`${t('inspect.parental','Parental')}: ${pLevel}`,'info-chip',isPkgField('parental_level',true));
  if(updItems.length)addChip(`${updItems.length} ${t('details.updates','Updates')}`,'info-chip blue');
