@@ -96,14 +96,29 @@ func (a *App) headRemoteSize(ctx context.Context, client *http.Client, targetURL
 	return resp.ContentLength, acceptsRange
 }
 
-func (a *App) inspectCloudPKG(ctx context.Context, c config.Config, f *CloudFileEntry) bool {
+func (a *App) inspectCloudPKG(ctx context.Context, c config.Config, src config.CloudSource, f *CloudFileEntry) bool {
 	if f.Downloading {
 		return false
 	}
-	targetURL := cloudJoinURL(c.Cloud.BaseURL, f.RelPath, c.Cloud.Token)
+	targetURL := ""
+	user, pass := c.Cloud.Username, c.Cloud.Password
+	if src.Provider == "torbox" || f.Provider == "torbox" {
+		if f.TorrentID <= 0 {
+			return false
+		}
+		cdnURL, err := resolveTorboxDownloadURL(ctx, src, f.TorrentID, f.FileID, "")
+		if err != nil {
+			a.Engine().Log(fmt.Sprintf("TorBox PKG inspect skipped (%s): %v", f.RelPath, err))
+			return false
+		}
+		targetURL = cdnURL
+		user, pass = "", ""
+	} else {
+		targetURL = cloudJoinURL(c.Cloud.BaseURL, f.RelPath, c.Cloud.Token)
+	}
 	client := &http.Client{Timeout: 15 * time.Second}
 
-	size, ok := a.headRemoteSize(ctx, client, targetURL, c.Cloud.Username, c.Cloud.Password)
+	size, ok := a.headRemoteSize(ctx, client, targetURL, user, pass)
 	if !ok || size <= 0 {
 		return false
 	}
@@ -113,8 +128,8 @@ func (a *App) inspectCloudPKG(ctx context.Context, c config.Config, f *CloudFile
 		ctx:    ctx,
 		client: client,
 		url:    targetURL,
-		user:   c.Cloud.Username,
-		pass:   c.Cloud.Password,
+		user:   user,
+		pass:   pass,
 		size:   size,
 	}
 	pkg, err := ps4.Parse(rr, size)
@@ -167,6 +182,16 @@ func (a *App) inspectCloudPKG(ctx context.Context, c config.Config, f *CloudFile
 }
 
 func (a *App) enrichCloudFiles(ctx context.Context, c config.Config, files []CloudFileEntry, prev []CloudFileEntry) []CloudFileEntry {
+	return a.enrichCloudFilesForSource(ctx, c, config.CloudSource{
+		Provider: c.Cloud.Provider,
+		BaseURL:  c.Cloud.BaseURL,
+		Username: c.Cloud.Username,
+		Password: c.Cloud.Password,
+		Token:    c.Cloud.Token,
+	}, files, prev)
+}
+
+func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, src config.CloudSource, files []CloudFileEntry, prev []CloudFileEntry) []CloudFileEntry {
 	prevByPath := map[string]CloudFileEntry{}
 	for _, pf := range prev {
 		prevByPath[pf.RelPath] = pf
@@ -189,7 +214,7 @@ func (a *App) enrichCloudFiles(ctx context.Context, c config.Config, files []Clo
 			files[i] = old
 			continue
 		}
-		a.inspectCloudPKG(ctx, c, &files[i])
+		a.inspectCloudPKG(ctx, c, src, &files[i])
 	}
 
 	// Run existing IGDB metadata enricher on all ready cloud packages (artwork, trailers, summaries, genres).

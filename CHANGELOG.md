@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.82
+
+- Implement live **TorBox API v1** cloud storage support alongside **Feral Hosting / Remote HTTP** (`internal/server/torbox.go`, `cloud.go`, `cloud_enrich.go`, `cloud_test.go`, `ui/app.js`, `README.md`):
+  - Lists cached/completed `.pkg` files and in-progress downloads via `GET /v1/api/torrents/mylist` (`Authorization: Bearer <api_key>`), honoring `scan.ignore_rus_only` and `has_rus_variant` tagging.
+  - Resolves temporary direct CDN URLs via `GET /v1/api/torrents/requestdl` on `/cloud/pkg/<source_id>/tb-<tid>-<fid>/<file.pkg>` and issues **`HTTP 302`** redirects straight to TorBox CDN (0 MB NAS traffic, **TorBox API key never exposed to PS4 clients**).
+  - Supports HTTP `Range` PKG header/icon inspection + IGDB enrichment for TorBox packages.
+  - Removes `(coming soon)` badge in **Storage → Cloud Storage**: TorBox is now a full active provider with `Test Connection`, `Scan All Cloud Sources`, feed category, optional API base URL override, and proxy toggle.
+  - Updated `README.md` to document **TorBox** and **Feral Hosting** cloud storage plus **Install Notes**.
+
 ## 0.2.81
 
 - Add per-game **`Install Notes`** (`install_notes`) synced live to PS4 client catalogs:

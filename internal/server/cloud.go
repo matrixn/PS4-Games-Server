@@ -36,10 +36,13 @@ var (
 	reCloudTID   = regexp.MustCompile(`(?i)([A-Z]{4}\d{5})`)
 )
 
-// CloudFileEntry holds one discovered remote PKG file (e.g. from Feral Hosting Nginx).
+// CloudFileEntry holds one discovered remote PKG file (Feral Hosting / Remote HTTP / TorBox API).
 type CloudFileEntry struct {
 	SourceID      string         `json:"source_id,omitempty"`
 	SourceName    string         `json:"source_name,omitempty"`
+	Provider      string         `json:"provider,omitempty"`
+	TorrentID     int            `json:"torrent_id,omitempty"`
+	FileID        int            `json:"file_id,omitempty"`
 	RelPath       string         `json:"rel_path"`
 	Name          string         `json:"name"`
 	TitleID       string         `json:"title_id,omitempty"`
@@ -460,9 +463,19 @@ func sourceToCloudConfig(src config.CloudSource) config.CloudConfig {
 	}
 }
 
+func isCloudSourceReady(s config.CloudSource) bool {
+	if !s.Enabled {
+		return false
+	}
+	if s.Provider == "torbox" {
+		return strings.TrimSpace(s.APIKey) != ""
+	}
+	return strings.TrimSpace(s.BaseURL) != ""
+}
+
 func (a *App) hasEnabledCloudSource(c config.Config) bool {
 	for _, s := range effectiveCloudSources(c) {
-		if s.Enabled && s.Provider != "torbox" && strings.TrimSpace(s.BaseURL) != "" {
+		if isCloudSourceReady(s) {
 			return true
 		}
 	}
@@ -474,12 +487,12 @@ func (a *App) runCloudScanTask(ctx context.Context, c config.Config, force bool)
 	sources := effectiveCloudSources(c)
 	var active []config.CloudSource
 	for _, s := range sources {
-		if s.Enabled && s.Provider != "torbox" && strings.TrimSpace(s.BaseURL) != "" {
+		if isCloudSourceReady(s) {
 			active = append(active, s)
 		}
 	}
 	if len(active) == 0 {
-		a.taskFinish(taskID, "complete", "No active cloud HTTP sources configured.", "")
+		a.taskFinish(taskID, "complete", "No active cloud storage sources configured (Feral Hosting / TorBox).", "")
 		return 0, 0, nil
 	}
 	a.taskStart(taskID, "running", len(active), fmt.Sprintf("Scanning %d cloud storage source(s)...", len(active)))
@@ -496,9 +509,19 @@ func (a *App) runCloudScanTask(ctx context.Context, c config.Config, force bool)
 			a.taskFinish(taskID, "cancelled", "Cloud scan cancelled.", "")
 			return len(allFiles), totalBytes, ctx.Err()
 		}
-		a.taskUpdate(taskID, i, len(active), fmt.Sprintf("Scanning %s (%s)...", src.Name, src.BaseURL), "")
+		label := src.BaseURL
+		if src.Provider == "torbox" {
+			label = "TorBox API"
+		}
+		a.taskUpdate(taskID, i, len(active), fmt.Sprintf("Scanning %s (%s)...", src.Name, label), "")
+		var files []CloudFileEntry
+		var err error
 		cc := sourceToCloudConfig(src)
-		files, _, err := scanCloudSource(ctx, cc, c.Scan.IgnoreRusOnly)
+		if src.Provider == "torbox" {
+			files, _, err = scanTorboxSource(ctx, src, c.Scan.IgnoreRusOnly)
+		} else {
+			files, _, err = scanCloudSource(ctx, cc, c.Scan.IgnoreRusOnly)
+		}
 		if err != nil {
 			lastErr = fmt.Sprintf("%s: %v", src.Name, err)
 			a.Engine().Log("Cloud scan warning: " + lastErr)
@@ -507,6 +530,7 @@ func (a *App) runCloudScanTask(ctx context.Context, c config.Config, force bool)
 		for j := range files {
 			files[j].SourceID = src.ID
 			files[j].SourceName = src.Name
+			files[j].Provider = src.Provider
 		}
 		// Inspect headers + icon0.png via HTTP Range and enrich with IGDB.
 		prevForSrc := []CloudFileEntry{}
@@ -519,7 +543,7 @@ func (a *App) runCloudScanTask(ctx context.Context, c config.Config, force bool)
 		}
 		scCfg := c
 		scCfg.Cloud = cc
-		files = a.enrichCloudFiles(ctx, scCfg, files, prevForSrc)
+		files = a.enrichCloudFilesForSource(ctx, scCfg, src, files, prevForSrc)
 		for _, f := range files {
 			totalBytes += f.SizeBytes
 		}
@@ -752,7 +776,7 @@ func (a *App) serveCloudPKG(w http.ResponseWriter, r *http.Request) {
 	if slash := strings.IndexByte(unesc, '/'); slash > 0 {
 		maybeID := unesc[:slash]
 		for _, s := range sources {
-			if s.ID == maybeID && s.Enabled && strings.TrimSpace(s.BaseURL) != "" {
+			if s.ID == maybeID && isCloudSourceReady(s) {
 				chosen = s
 				relPath = unesc[slash+1:]
 				found = true
@@ -762,7 +786,7 @@ func (a *App) serveCloudPKG(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		for _, s := range sources {
-			if s.Enabled && strings.TrimSpace(s.BaseURL) != "" && s.Provider != "torbox" {
+			if isCloudSourceReady(s) {
 				chosen = s
 				found = true
 				break
@@ -773,7 +797,29 @@ func (a *App) serveCloudPKG(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "cloud storage source not enabled")
 		return
 	}
-	target := cloudJoinURL(chosen.BaseURL, relPath, chosen.Token)
+	var target string
+	if chosen.Provider == "torbox" {
+		tid, fid, ok := parseTorboxRelPath(relPath)
+		if !ok {
+			fail(w, 400, "invalid TorBox package identifier")
+			return
+		}
+		clientIP := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
+		if clientIP == "" {
+			clientIP = r.RemoteAddr
+			if host, _, splitErr := strings.Cut(clientIP, ":"); splitErr {
+				clientIP = host
+			}
+		}
+		cdnURL, derr := resolveTorboxDownloadURL(r.Context(), chosen, tid, fid, clientIP)
+		if derr != nil {
+			fail(w, 502, "TorBox download link failed: "+derr.Error())
+			return
+		}
+		target = cdnURL
+	} else {
+		target = cloudJoinURL(chosen.BaseURL, relPath, chosen.Token)
+	}
 	if !chosen.ProxyDownloads {
 		a.Engine().Log("Cloud 302 redirect (" + chosen.Name + ") -> " + relPath)
 		http.Redirect(w, r, target, http.StatusFound)
@@ -991,6 +1037,8 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var b struct {
 		SourceID string `json:"source_id"`
+		Provider string `json:"provider"`
+		APIKey   string `json:"api_key"`
 		BaseURL  string `json:"base_url"`
 		IndexURL string `json:"index_url"`
 		Username string `json:"username"`
@@ -999,37 +1047,57 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = decode(w, r, &b)
 	c := a.Config()
-	cc := c.Cloud
+	src := config.CloudSource{
+		Provider: defaultStr(b.Provider, "feral"),
+		BaseURL:  c.Cloud.BaseURL,
+		IndexURL: c.Cloud.IndexURL,
+		Username: c.Cloud.Username,
+		Password: c.Cloud.Password,
+		Token:    c.Cloud.Token,
+	}
 	if sid := strings.TrimSpace(b.SourceID); sid != "" {
 		for _, s := range effectiveCloudSources(c) {
 			if s.ID == sid {
-				cc = sourceToCloudConfig(s)
+				src = s
 				break
 			}
 		}
 	}
+	if strings.TrimSpace(b.Provider) != "" {
+		src.Provider = strings.TrimSpace(b.Provider)
+	}
+	if strings.TrimSpace(b.APIKey) != "" {
+		src.APIKey = strings.TrimSpace(b.APIKey)
+	}
 	if strings.TrimSpace(b.BaseURL) != "" {
-		cc.BaseURL = strings.TrimSpace(b.BaseURL)
+		src.BaseURL = strings.TrimSpace(b.BaseURL)
 	}
 	if strings.TrimSpace(b.IndexURL) != "" {
-		cc.IndexURL = strings.TrimSpace(b.IndexURL)
+		src.IndexURL = strings.TrimSpace(b.IndexURL)
 	}
 	if b.Username != "" {
-		cc.Username = strings.TrimSpace(b.Username)
+		src.Username = strings.TrimSpace(b.Username)
 	}
 	if b.Password != "" {
-		cc.Password = b.Password
+		src.Password = b.Password
 	}
 	if b.Token != "" {
-		cc.Token = b.Token
-	}
-	if strings.TrimSpace(cc.BaseURL) == "" {
-		fail(w, 400, "base_url is required to test this source")
-		return
+		src.Token = b.Token
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), cloudScanTimeout)
 	defer cancel()
-	files, total, err := scanCloudSource(ctx, cc, c.Scan.IgnoreRusOnly)
+	var files []CloudFileEntry
+	var total int64
+	var err error
+	if src.Provider == "torbox" {
+		files, total, err = scanTorboxSource(ctx, src, c.Scan.IgnoreRusOnly)
+	} else {
+		if strings.TrimSpace(src.BaseURL) == "" {
+			fail(w, 400, "base_url is required to test this source")
+			return
+		}
+		files, total, err = scanCloudSource(ctx, sourceToCloudConfig(src), c.Scan.IgnoreRusOnly)
+	}
 	if err != nil {
 		fail(w, 502, "Connection failed: "+err.Error())
 		return
@@ -1063,7 +1131,7 @@ func (a *App) cloudScanAPI(w http.ResponseWriter, r *http.Request) {
 	_ = decode(w, r, &b)
 	c := a.Config()
 	if !a.hasEnabledCloudSource(c) {
-		fail(w, 400, "enable at least one cloud storage source (e.g. Feral Hosting) first")
+		fail(w, 400, "enable at least one cloud storage source (Feral Hosting or TorBox) first")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)

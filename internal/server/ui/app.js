@@ -2125,7 +2125,7 @@ async function admin(){
    sourcesList.replaceChildren();
    if(!sources.length){
     const empty=el('div',undefined,'panel');
-    empty.append(el('p','No cloud storage sources yet. Click "+ Add Cloud Source" above to add Feral Hosting, any HTTP/Nginx folder, or TorBox (coming soon).','muted'));
+    empty.append(el('p','No cloud storage sources yet. Click "+ Add Cloud Source" above to add TorBox or Feral Hosting / Remote HTTP.','muted'));
     sourcesList.append(empty);
     return;
    }
@@ -2148,7 +2148,7 @@ async function admin(){
     const provSel=document.createElement('select');
     for(const [v,l] of [
      ['feral','Feral Hosting / Remote HTTP'],
-     ['torbox','TorBox API (coming soon)']
+     ['torbox','TorBox API']
     ]){
      const o=el('option',l);o.value=v;if((src.provider||'feral')===v)o.selected=true;provSel.append(o);
     }
@@ -2159,9 +2159,8 @@ async function admin(){
      renderSources();
     };
 
-    const stChip=el('span',isTorbox?'Coming Soon':(src.enabled?'Active':'Disabled'),'chip');
-    if(isTorbox){stChip.style.background='rgba(168,85,247,0.2)';stChip.style.color='#d8b4fe';stChip.style.borderColor='rgba(168,85,247,0.45)';}
-    else if(src.enabled){stChip.style.background='rgba(16,185,129,0.18)';stChip.style.color='#34d399';stChip.style.borderColor='rgba(52,211,153,0.45)';}
+    const stChip=el('span',src.enabled?'Active':'Disabled','chip');
+    if(src.enabled){stChip.style.background=isTorbox?'rgba(168,85,247,0.22)':'rgba(16,185,129,0.18)';stChip.style.color=isTorbox?'#d8b4fe':'#34d399';stChip.style.borderColor=isTorbox?'rgba(168,85,247,0.45)':'rgba(52,211,153,0.45)';}
 
     titleWrap.append(enWrap,nameIn,provSel,stChip);
 
@@ -2176,11 +2175,42 @@ async function admin(){
     card.append(head);
 
     if(isTorbox){
-     card.append(el('p','TorBox API integration is scheduled next. Save your API key here now — active scanning will skip TorBox sources until the TorBox provider is enabled in a future release.','muted'));
-     const akIn=field(card,'TorBox API Key (reserved for upcoming integration)',src._ak||'','password',src.api_key_set?'Saved on server. Leave blank to keep existing.':'Optional placeholder — stored securely on server.');
+     card.append(el('p','Connect your TorBox account using your API key (torbox.app → Settings → API). Playarr indexes cached/completed .pkg files via mylist and streams PS4 downloads straight from TorBox CDN via HTTP 302 (your API key is never exposed to the PS4).','muted'));
+     const grid=el('div',undefined,'form-grid');
+     const akIn=field(grid,'TorBox API Key',src._ak||'','password',src.api_key_set?'Saved on server. Leave blank to keep existing.':'Paste your API key from torbox.app.');
      akIn.oninput=()=>{src._ak=akIn.value;};
-     const idIn=field(card,'Source ID',src.id||'','text','Unique identifier for this cloud source.');
+     const catIn=field(grid,'Feed category',src.category||'games','text','Usually "games".');
+     catIn.oninput=()=>{src.category=catIn.value.trim();};
+     card.append(grid);
+
+     const adv=el('details');adv.style.marginTop='8px';
+     adv.append(el('summary','Advanced'));
+     const agrid=el('div',undefined,'form-grid');
+     const baseIn=field(agrid,'API Base URL override (optional)',src.base_url||'','url','Leave blank to use https://api.torbox.app');
+     baseIn.oninput=()=>{src.base_url=baseIn.value.trim();};
+     const idIn=field(agrid,'Stable Source ID',src.id||'','text','Used in /cloud/pkg/<source_id>/... URLs.');
      idIn.oninput=()=>{src.id=idIn.value.trim();};
+     adv.append(agrid);
+     const prxChk=field(adv,'Proxy downloads through NAS (off = direct HTTP 302 to TorBox CDN — recommended)',Boolean(src.proxy_downloads),'checkbox');
+     prxChk.onchange=()=>{src.proxy_downloads=prxChk.checked;};
+     card.append(adv);
+
+     const msg=el('p','','muted');msg.style.margin='8px 0 0';
+     const acts=el('div',undefined,'row');acts.style.gap='8px';acts.style.marginTop='10px';
+     acts.append(
+      button('Test Connection',async()=>{
+       msg.className='muted';msg.textContent='Testing TorBox API connection…';
+       try{
+        const res=await api('cloud/test','POST',{
+         source_id:src.id||'',provider:'torbox',api_key:akIn.value,base_url:baseIn.value.trim()
+        });
+        const dlPart=res.downloading_count?` and ${res.downloading_count} downloading`:'';
+        msg.className='success';msg.textContent=`Success! Found ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}).`;
+        notify(`${src.name||'TorBox'}: ${res.file_count} ready${dlPart}.`);
+       }catch(e){msg.className='error';msg.textContent=e.message;notify(e.message,true);}
+      })
+     );
+     card.append(acts,msg);
     }else{
      const grid=el('div',undefined,'form-grid');
      const baseIn=field(grid,'Base URL (Nginx autoindex or HTTP folder)',src.base_url||'','url','Example: https://server.feralhosting.com/username/games/');
@@ -2270,7 +2300,7 @@ async function admin(){
 
   const cloudWrapPanel=el('div',undefined,'panel');
   cloudWrapPanel.append(el('h2','Cloud Storage Providers'));
-  cloudWrapPanel.append(el('p','Connect one or more Feral Hosting / Nginx HTTP servers (and TorBox coming soon). PS4 downloads go straight from the remote server via HTTP 302 (0 MB NAS traffic).','muted'));
+  cloudWrapPanel.append(el('p','Connect one or more Feral Hosting / Nginx HTTP servers and TorBox API accounts. PS4 downloads go straight from the cloud provider via HTTP 302 (0 MB NAS traffic).','muted'));
   cloudWrapPanel.append(cloudTop,sourcesList,cloudStatus);
 
   const guide=el('div',undefined,'panel');guide.style.marginTop='16px';
@@ -3126,7 +3156,7 @@ async function admin(){
    content.append(modeBanner);
    api('cloud','GET',undefined,true).then(cd=>{
     const lbl={both:'Both (Internal NAS + Cloud)',internal:'Internal Storage Only',cloud:'Cloud Storage Only'};
-    const act=(cd.sources||[]).filter(s=>s.enabled&&s.provider!=='torbox').length;
+    const act=(cd.sources||[]).filter(s=>s.enabled).length;
     modeText.textContent=`Active Storage Mode: ${lbl[cd.storage_mode]||'Both'} (${act} active cloud source${act===1?'':'s'}) — all scan, artwork & HLS tasks follow this setting.`;
    }).catch(()=>{});
    const tp=el('div',undefined,'panel');

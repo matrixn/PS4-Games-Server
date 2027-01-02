@@ -170,13 +170,13 @@ func TestCloudMultiSourceAndTasksRespectStorageMode(t *testing.T) {
 		"captcha_id": cid, "captcha_answer": cans,
 	}, nil, ""))
 
-	// Save 2 active Feral/HTTP sources + 1 TorBox placeholder (api_key redacted)
+	// Save 2 active Feral/HTTP sources + 1 disabled TorBox source (api_key redacted)
 	putResp := request(t, h, "PUT", "/api/v1/cloud", map[string]any{
 		"storage_mode": "cloud",
 		"sources": []map[string]any{
 			{"id": "feral-a", "name": "Feral A", "provider": "feral", "enabled": true, "base_url": src1.URL + "/", "category": "games", "token": "tokA"},
 			{"id": "feral-b", "name": "Feral B", "provider": "feral", "enabled": true, "base_url": src2.URL + "/", "category": "games", "token": "tokB"},
-			{"id": "torbox-1", "name": "TorBox", "provider": "torbox", "enabled": true, "api_key": "tb_secret_key"},
+			{"id": "torbox-1", "name": "TorBox", "provider": "torbox", "enabled": false, "api_key": "tb_secret_key"},
 		},
 	}, cookie, csrf)
 	if putResp.Code != 200 {
@@ -192,7 +192,7 @@ func TestCloudMultiSourceAndTasksRespectStorageMode(t *testing.T) {
 		"sources": []map[string]any{
 			{"id": "feral-a", "name": "Feral A", "provider": "feral", "enabled": true, "base_url": src1.URL + "/", "category": "games"},
 			{"id": "feral-b", "name": "Feral B", "provider": "feral", "enabled": true, "base_url": src2.URL + "/", "category": "games"},
-			{"id": "torbox-1", "name": "TorBox", "provider": "torbox", "enabled": true},
+			{"id": "torbox-1", "name": "TorBox", "provider": "torbox", "enabled": false},
 		},
 	}, cookie, csrf)
 	if putResp2.Code != 200 || !strings.Contains(putResp2.Body.String(), `"token_set":true`) || !strings.Contains(putResp2.Body.String(), `"api_key_set":true`) {
@@ -269,5 +269,98 @@ func TestCloudMultiSourceAndTasksRespectStorageMode(t *testing.T) {
 	fwCleared := request(t, h, "GET", "/feeds/games", nil, nil, "")
 	if strings.Contains(fwCleared.Body.String(), "install_notes") {
 		t.Fatalf("expected install_notes removed after clearing: %s", fwCleared.Body.String())
+	}
+}
+
+func TestCloudTorboxMylistRequestdlAndRedirect(t *testing.T) {
+	tb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/api/torrents/mylist":
+			if r.Header.Get("Authorization") != "Bearer tb_live_key" {
+				http.Error(w, "unauthorized", 401)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":[
+				{"id":42,"name":"Bloodborne","cached":true,"download_finished":true,"download_state":"cached","files":[
+					{"id":0,"name":"Bloodborne/Bloodborne_CUSA00900_v01.00.pkg","short_name":"Bloodborne_CUSA00900_v01.00.pkg","size":30000000000},
+					{"id":1,"name":"Bloodborne/readme.txt","short_name":"readme.txt","size":1024}
+				]},
+				{"id":43,"name":"EldenRing","cached":false,"download_finished":false,"download_state":"downloading","files":[
+					{"id":0,"name":"EldenRing_CUSA18723_v01.00.pkg","short_name":"EldenRing_CUSA18723_v01.00.pkg","size":40000000000}
+				]}
+			]}`))
+		case "/v1/api/torrents/requestdl":
+			if r.URL.Query().Get("token") != "tb_live_key" || r.URL.Query().Get("torrent_id") != "42" || r.URL.Query().Get("file_id") != "0" {
+				http.Error(w, "bad requestdl query", 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":"https://cdn.torbox.example/files/bloodborne.pkg?sig=temp"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tb.Close()
+
+	c := config.Defaults()
+	c.DataDir = t.TempDir()
+	c.PublicURL = "http://nas:3000"
+	c.Configured = true
+	c.Admin.Username = "admin"
+	c.Admin.Email = "admin@example.com"
+	hash, _ := config.Hash("admin-test-password-123")
+	c.Admin.Hash = hash
+
+	a, err := New(t.Context(), t.TempDir()+"/config.json", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	h := a.Handler(false)
+
+	cid, cans := testCaptcha(t, a)
+	cookie, csrf := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "admin", "password": "admin-test-password-123",
+		"captcha_id": cid, "captcha_answer": cans,
+	}, nil, ""))
+
+	// 1. Test TorBox connection directly
+	tw := request(t, h, "POST", "/api/v1/cloud/test", map[string]any{
+		"provider": "torbox", "api_key": "tb_live_key", "base_url": tb.URL,
+	}, cookie, csrf)
+	if tw.Code != 200 || !strings.Contains(tw.Body.String(), `"file_count":1`) || !strings.Contains(tw.Body.String(), `"downloading_count":1`) {
+		t.Fatalf("torbox cloud/test failed: %d %s", tw.Code, tw.Body.String())
+	}
+
+	// 2. Save TorBox source in cloud mode (API key redacted)
+	uw := request(t, h, "PUT", "/api/v1/cloud", map[string]any{
+		"storage_mode": "cloud",
+		"sources": []map[string]any{
+			{"id": "torbox-main", "name": "TorBox", "provider": "torbox", "enabled": true, "api_key": "tb_live_key", "base_url": tb.URL, "category": "games"},
+		},
+	}, cookie, csrf)
+	if uw.Code != 200 || strings.Contains(uw.Body.String(), "tb_live_key") {
+		t.Fatalf("PUT torbox failed or leaked API key: %d %s", uw.Code, uw.Body.String())
+	}
+
+	// 3. Scan TorBox & confirm only ready .pkg appears in /feeds/games (no API key!)
+	sw := request(t, h, "POST", "/api/v1/cloud/scan", map[string]any{}, cookie, csrf)
+	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"file_count":1`) || !strings.Contains(sw.Body.String(), `"downloading_count":1`) {
+		t.Fatalf("torbox scan failed: %d %s", sw.Code, sw.Body.String())
+	}
+	fw := request(t, h, "GET", "/feeds/games", nil, nil, "")
+	if fw.Code != 200 || !strings.Contains(fw.Body.String(), "Bloodborne_CUSA00900_v01.00.pkg") || strings.Contains(fw.Body.String(), "EldenRing") || strings.Contains(fw.Body.String(), "tb_live_key") {
+		t.Fatalf("unexpected torbox /feeds/games output: %d %s", fw.Code, fw.Body.String())
+	}
+
+	// 4. Download URL resolves fresh TorBox CDN link via requestdl and issues 302 with zero API key leak
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, httptest.NewRequest("GET", "/cloud/pkg/torbox-main/tb-42-0/Bloodborne_CUSA00900_v01.00.pkg", nil))
+	if rw.Code != http.StatusFound {
+		t.Fatalf("expected 302 redirect from TorBox route, got %d %s", rw.Code, rw.Body.String())
+	}
+	if got := rw.Header().Get("Location"); got != "https://cdn.torbox.example/files/bloodborne.pkg?sig=temp" {
+		t.Fatalf("unexpected TorBox redirect Location: %q", got)
 	}
 }
