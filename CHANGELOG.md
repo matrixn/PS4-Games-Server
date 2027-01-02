@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.80
+
+- Unify **Folders** and **Cloud Storage** into a single **`Storage`** page (`/admin?tab=storage`, with legacy `/admin?tab=folders` and `/admin?tab=cloud` redirected cleanly to the matching sub-tab):
+  - Top-level **Storage Source Mode** visual selector (**`Both Storages`**, **`Internal Storage Only`**, **`Cloud Storage Only`**) that applies immediately across library listings, PS4 feeds, and **all background tasks**.
+  - **`Internal Storage`** tab: existing folder mappings with **`+ Add Folder`** and **`Save Folders`** moved to the **top toolbar**.
+  - **`Cloud Storage`** tab: unlimited **multi-source provider manager (`sources[]`)** with **`+ Add Cloud Source`** at the top, selectable **`Feral Hosting / Remote HTTP`** (working now, with per-source `Test Connection` reusing saved secrets by `source_id`) and **`TorBox API (coming soon)`** placeholder, automatic legacy single-source migration, per-source `/cloud/pkg/<source_id>/...` `HTTP 302` direct redirects, and source badges in the indexed files table.
+- Make **all background tasks** respect `storage_mode`:
+  - `Scan Library` / `Full Rescan` & scheduled startup/interval scans trigger internal and/or cloud scans according to `storage_mode` (new async `POST /api/v1/tasks/cloud-scan` endpoint for the Tasks UI).
+  - `Cache Missing Artwork` / `Refresh All Artwork (Replace)` scan `effectiveCatalogs(c)` (internal + cloud according to `storage_mode`), check `igdb.cover_url` fallback when replacing local covers, and log a clear message instead of a silent `0 items` when games only use embedded/local covers.
+  - `Verify & Build Missing HLS (1080p)` / `Force Rebuild All HLS (1080p)` collect video IDs via `effectiveCatalogs(c)` so cloud games are included.
+  - Add active Storage Mode banner on **Tasks** and `nav.storage` + Storage UI translations across all 6 languages (`internal/server/ui/i18n.js`).
+
 ## 0.2.79
 
 - Make `[RUS]`-only package filtering configurable via **`scan.ignore_rus_only`** (default `false` for clean open-source defaults) in **Settings → Scanning** (`internal/config/config.go`, `internal/scanner/scanner.go`, `internal/server/cloud.go`, `internal/server/ui/app.js`), with a clear explanation noting that `[Eng]`, `[MULTI]`, and `[MULTI+RUS]` releases remain indexed and receive an `RU variant` chip when a matching ignored `[RUS]` copy exists.

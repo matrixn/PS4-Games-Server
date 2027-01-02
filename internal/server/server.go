@@ -201,7 +201,13 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 	lastClientSync := started.Add(-358 * time.Minute) // Check GitHub latest client PKG ~2 min after startup
 	lastLogPrune := started
 	if c := a.Config(); c.Configured && c.Scan.Startup {
-		a.Engine().Start(a.ctx, c, false)
+		mode := cloudStorageMode(c)
+		if mode == "internal" || mode == "both" {
+			a.Engine().Start(a.ctx, c, false)
+		}
+		if (mode == "cloud" || mode == "both") && a.hasEnabledCloudSource(c) {
+			go a.runCloudScanTask(a.ctx, c, false)
+		}
 	}
 	for {
 		select {
@@ -214,7 +220,18 @@ func (a *App) schedule(ticks <-chan time.Time, started time.Time) {
 			}
 			c := a.Config()
 			if c.Configured && c.Scan.IntervalMinutes > 0 && now.Sub(last) >= time.Duration(c.Scan.IntervalMinutes)*time.Minute {
-				if a.Engine().Start(a.ctx, c, false) == nil {
+				mode := cloudStorageMode(c)
+				started := false
+				if mode == "internal" || mode == "both" {
+					if a.Engine().Start(a.ctx, c, false) == nil {
+						started = true
+					}
+				}
+				if (mode == "cloud" || mode == "both") && a.hasEnabledCloudSource(c) {
+					go a.runCloudScanTask(a.ctx, c, false)
+					started = true
+				}
+				if started {
 					last = now
 				}
 			}
@@ -389,27 +406,50 @@ func (a *App) cacheArtworkTask(ctx context.Context, c config.Config, force bool)
 		key, rawURL, dst string
 	}
 	var items []artItem
-	for _, cat := range a.Engine().Catalogs(c) {
+	totalGames, localOnly := 0, 0
+	for _, cat := range a.effectiveCatalogs(c) {
 		for _, rec := range cat.Data {
-			if rec.CoverURL == nil || *rec.CoverURL == "" || rec.TitleID == nil || *rec.TitleID == "" {
+			totalGames++
+			rawCover := ""
+			if rec.CoverURL != nil && *rec.CoverURL != "" {
+				rawCover = *rec.CoverURL
+			}
+			// Prefer remote IGDB artwork when rec.CoverURL is empty or already local during force replace.
+			if rec.IGDB != nil {
+				if igCov, ok := rec.IGDB["cover_url"].(string); ok && strings.HasPrefix(igCov, "http") {
+					if rawCover == "" || (force && strings.Contains(rawCover, "/covers/")) {
+						rawCover = igCov
+					}
+				}
+			}
+			if rawCover == "" || rec.TitleID == nil || *rec.TitleID == "" {
 				continue
 			}
-			u, err := url.Parse(*rec.CoverURL)
+			u, err := url.Parse(rawCover)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.HasPrefix(u.Path, "/covers/") {
+				if strings.Contains(rawCover, "/covers/") {
+					localOnly++
+				}
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(u.Path))
 			if ext != ".png" && ext != ".jpg" && ext != ".jpeg" {
 				ext = ".jpg"
 			}
-			items = append(items, artItem{key: *rec.TitleID, rawURL: *rec.CoverURL, dst: filepath.Join(coversDir, filepath.Base(*rec.TitleID)+ext)})
+			items = append(items, artItem{key: *rec.TitleID, rawURL: rawCover, dst: filepath.Join(coversDir, filepath.Base(*rec.TitleID)+ext)})
 		}
 	}
 	modeLabel := "missing artwork"
 	if force {
 		modeLabel = "all artwork (replace)"
 	}
-	a.taskStart(taskID, "running", len(items), fmt.Sprintf("Checking %d items (%s)...", len(items), modeLabel))
+	if len(items) == 0 {
+		msg := fmt.Sprintf("Done: 0 remote covers to cache in '%s' storage mode (%d catalog item(s), %d already using local/embedded covers).", cloudStorageMode(c), totalGames, localOnly)
+		a.taskStart(taskID, "running", 0, msg)
+		a.taskFinish(taskID, "complete", msg, "")
+		return 0, 0
+	}
+	a.taskStart(taskID, "running", len(items), fmt.Sprintf("Checking %d items (%s, storage=%s)...", len(items), modeLabel, cloudStorageMode(c)))
 	checked, updated, skipped, failed := 0, 0, 0, 0
 	for _, it := range items {
 		select {
@@ -1094,11 +1134,26 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			if !decode(w, r, &b) {
 				return
 			}
-			if e := a.Engine().Start(a.ctx, a.Config(), b.Force); e != nil {
-				fail(w, 409, e.Error())
+			c := a.Config()
+			mode := cloudStorageMode(c)
+			startedAny := false
+			if mode == "internal" || mode == "both" {
+				if e := a.Engine().Start(a.ctx, c, b.Force); e != nil && mode == "internal" {
+					fail(w, 409, e.Error())
+					return
+				} else if e == nil {
+					startedAny = true
+				}
+			}
+			if (mode == "cloud" || mode == "both") && a.hasEnabledCloudSource(c) {
+				go a.runCloudScanTask(a.ctx, c, b.Force)
+				startedAny = true
+			}
+			if !startedAny && mode == "cloud" {
+				fail(w, 400, "no active cloud storage sources configured")
 				return
 			}
-			jsonOut(w, 202, map[string]bool{"started": true})
+			jsonOut(w, 202, map[string]any{"started": true, "storage_mode": mode})
 			return
 		}
 	case "scan/cancel":
@@ -1143,6 +1198,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, []map[string]any{
 				{"id": "scan", "name": "Scan Library", "interval": interval, "endpoint": "scan", "force": false, "status": scanStatus},
 				{"id": "rescan", "name": "Full Library Rescan", "interval": "Manual", "endpoint": "scan", "force": true, "status": rescanStatus},
+				{"id": "cloud-scan", "name": "Scan Cloud Storage Sources", "interval": interval, "endpoint": "tasks/cloud-scan", "force": false, "status": a.taskSnapshot("cloud-scan")},
+				{"id": "cloud-scan-force", "name": "Force Rescan All Cloud Sources (Re-inspect & IGDB)", "interval": "Manual", "endpoint": "tasks/cloud-scan", "force": true, "status": a.taskSnapshot("cloud-scan")},
 				{"id": "cache-missing", "name": "Cache Missing Artwork", "interval": "Every 1 hour / On new game", "endpoint": "tasks/cache-images", "force": false, "status": a.taskSnapshot("cache-missing")},
 				{"id": "cache-force", "name": "Refresh All Artwork (Replace)", "interval": "Manual", "endpoint": "tasks/cache-images", "force": true, "status": a.taskSnapshot("cache-force")},
 				{"id": "migrate-videos", "name": "Migrate MP4s & Build HLS (One-Time)", "interval": "One-time", "endpoint": "tasks/migrate-videos", "force": false, "status": a.taskSnapshot("migrate-videos")},
@@ -1153,6 +1210,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+	case "tasks/cloud-scan":
+		a.cloudScanTaskAPI(w, r)
+		return
 	case "tasks/sync-client-pkg":
 		if r.Method == "POST" {
 			var b struct {
@@ -2459,7 +2519,7 @@ func (a *App) ensureCachedVideo1080p(ctx context.Context, c config.Config, id st
 func (a *App) collectLibraryVideoIDs(c config.Config) []string {
 	var firstPass, rest []string
 	seen := map[string]bool{}
-	for _, cat := range a.Engine().Catalogs(c) {
+	for _, cat := range a.effectiveCatalogs(c) {
 		for _, rec := range cat.Data {
 			if rec.Type != "game" || rec.IGDB == nil {
 				continue

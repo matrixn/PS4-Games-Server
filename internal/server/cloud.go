@@ -38,6 +38,8 @@ var (
 
 // CloudFileEntry holds one discovered remote PKG file (e.g. from Feral Hosting Nginx).
 type CloudFileEntry struct {
+	SourceID      string         `json:"source_id,omitempty"`
+	SourceName    string         `json:"source_name,omitempty"`
 	RelPath       string         `json:"rel_path"`
 	Name          string         `json:"name"`
 	TitleID       string         `json:"title_id,omitempty"`
@@ -391,9 +393,172 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig, ignoreRus bool)
 	return files, total, nil
 }
 
+func effectiveCloudSources(c config.Config) []config.CloudSource {
+	if len(c.Cloud.Sources) > 0 {
+		out := make([]config.CloudSource, len(c.Cloud.Sources))
+		copy(out, c.Cloud.Sources)
+		for i := range out {
+			if out[i].ID == "" {
+				out[i].ID = fmt.Sprintf("cloud-%d", i+1)
+			}
+			if out[i].Provider == "" {
+				out[i].Provider = "feral"
+			}
+			if out[i].Category == "" || !config.SafeName.MatchString(out[i].Category) {
+				out[i].Category = "games"
+			}
+			if out[i].Name == "" {
+				if out[i].Provider == "torbox" {
+					out[i].Name = "TorBox"
+				} else {
+					out[i].Name = "Feral Hosting"
+				}
+			}
+		}
+		return out
+	}
+	if strings.TrimSpace(c.Cloud.BaseURL) != "" {
+		name := "Feral Hosting"
+		if c.Cloud.Provider == "torbox" {
+			name = "TorBox"
+		}
+		return []config.CloudSource{{
+			ID:             "feral-1",
+			Name:           name,
+			Provider:       defaultStr(c.Cloud.Provider, "feral"),
+			Enabled:        c.Cloud.Enabled,
+			BaseURL:        c.Cloud.BaseURL,
+			IndexURL:       c.Cloud.IndexURL,
+			Category:       cloudCategory(c),
+			Username:       c.Cloud.Username,
+			Password:       c.Cloud.Password,
+			Token:          c.Cloud.Token,
+			ProxyDownloads: c.Cloud.ProxyDownloads,
+		}}
+	}
+	return []config.CloudSource{}
+}
+
+func defaultStr(v, fb string) string {
+	if strings.TrimSpace(v) == "" {
+		return fb
+	}
+	return strings.TrimSpace(v)
+}
+
+func sourceToCloudConfig(src config.CloudSource) config.CloudConfig {
+	return config.CloudConfig{
+		Enabled:        src.Enabled,
+		Provider:       src.Provider,
+		BaseURL:        src.BaseURL,
+		IndexURL:       src.IndexURL,
+		Category:       src.Category,
+		Username:       src.Username,
+		Password:       src.Password,
+		Token:          src.Token,
+		ProxyDownloads: src.ProxyDownloads,
+	}
+}
+
+func (a *App) hasEnabledCloudSource(c config.Config) bool {
+	for _, s := range effectiveCloudSources(c) {
+		if s.Enabled && s.Provider != "torbox" && strings.TrimSpace(s.BaseURL) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) runCloudScanTask(ctx context.Context, c config.Config, force bool) (int, int64, error) {
+	taskID := "cloud-scan"
+	sources := effectiveCloudSources(c)
+	var active []config.CloudSource
+	for _, s := range sources {
+		if s.Enabled && s.Provider != "torbox" && strings.TrimSpace(s.BaseURL) != "" {
+			active = append(active, s)
+		}
+	}
+	if len(active) == 0 {
+		a.taskFinish(taskID, "complete", "No active cloud HTTP sources configured.", "")
+		return 0, 0, nil
+	}
+	a.taskStart(taskID, "running", len(active), fmt.Sprintf("Scanning %d cloud storage source(s)...", len(active)))
+	a.mu.Lock()
+	cache := a.loadCloudCacheLocked()
+	prevFiles := append([]CloudFileEntry(nil), cache.Files...)
+	a.mu.Unlock()
+
+	var allFiles []CloudFileEntry
+	var totalBytes int64
+	var lastErr string
+	for i, src := range active {
+		if ctx.Err() != nil {
+			a.taskFinish(taskID, "cancelled", "Cloud scan cancelled.", "")
+			return len(allFiles), totalBytes, ctx.Err()
+		}
+		a.taskUpdate(taskID, i, len(active), fmt.Sprintf("Scanning %s (%s)...", src.Name, src.BaseURL), "")
+		cc := sourceToCloudConfig(src)
+		files, _, err := scanCloudSource(ctx, cc, c.Scan.IgnoreRusOnly)
+		if err != nil {
+			lastErr = fmt.Sprintf("%s: %v", src.Name, err)
+			a.Engine().Log("Cloud scan warning: " + lastErr)
+			continue
+		}
+		for j := range files {
+			files[j].SourceID = src.ID
+			files[j].SourceName = src.Name
+		}
+		// Inspect headers + icon0.png via HTTP Range and enrich with IGDB.
+		prevForSrc := []CloudFileEntry{}
+		if !force {
+			for _, pf := range prevFiles {
+				if pf.SourceID == src.ID || (pf.SourceID == "" && i == 0) {
+					prevForSrc = append(prevForSrc, pf)
+				}
+			}
+		}
+		scCfg := c
+		scCfg.Cloud = cc
+		files = a.enrichCloudFiles(ctx, scCfg, files, prevForSrc)
+		for _, f := range files {
+			totalBytes += f.SizeBytes
+		}
+		allFiles = append(allFiles, files...)
+	}
+	if len(allFiles) == 0 && lastErr != "" {
+		a.mu.Lock()
+		cache.LastError = lastErr
+		_ = a.saveCloudCacheLocked(cache)
+		a.mu.Unlock()
+		a.taskFinish(taskID, "failed", "", lastErr)
+		return 0, 0, fmt.Errorf("%s", lastErr)
+	}
+	cache = CloudCatalogCache{
+		ScannedAt:  time.Now().UTC().Format(time.RFC3339),
+		Provider:   "multi",
+		TotalBytes: totalBytes,
+		LastError:  lastErr,
+		Files:      allFiles,
+	}
+	a.mu.Lock()
+	_ = a.saveCloudCacheLocked(cache)
+	a.mu.Unlock()
+	a.taskFinish(taskID, "complete", fmt.Sprintf("Indexed %d cloud file(s) across %d source(s) (%s).", len(allFiles), len(active), fmtHumanBytes(totalBytes)), lastErr)
+	return len(allFiles), totalBytes, nil
+}
+
 func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 	out := map[string]scanner.Catalog{}
-	if !c.Cloud.Enabled {
+	sources := effectiveCloudSources(c)
+	srcEnabled := map[string]config.CloudSource{}
+	anyEnabled := false
+	for _, s := range sources {
+		if s.Enabled {
+			srcEnabled[s.ID] = s
+			anyEnabled = true
+		}
+	}
+	if !anyEnabled && !c.Cloud.Enabled {
 		return out
 	}
 	a.mu.Lock()
@@ -408,6 +573,11 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 		if f.Downloading {
 			continue
 		}
+		if f.SourceID != "" {
+			if _, ok := srcEnabled[f.SourceID]; !ok {
+				continue
+			}
+		}
 		catName := f.Category
 		if !config.SafeName.MatchString(catName) {
 			catName = "games"
@@ -421,6 +591,9 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 			parts[i] = url.PathEscape(parts[i])
 		}
 		pkgURL := origin + "/cloud/pkg/" + strings.Join(parts, "/")
+		if f.SourceID != "" {
+			pkgURL = origin + "/cloud/pkg/" + url.PathEscape(f.SourceID) + "/" + strings.Join(parts, "/")
+		}
 		var tidPtr *string
 		if f.TitleID != "" {
 			tid := f.TitleID
@@ -451,7 +624,13 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 			igdbObj[k] = v
 		}
 		igdbObj["source"] = "cloud"
-		igdbObj["provider"] = c.Cloud.Provider
+		if srcCfg, ok := srcEnabled[f.SourceID]; ok {
+			igdbObj["provider"] = srcCfg.Provider
+			igdbObj["source_id"] = srcCfg.ID
+			igdbObj["source_name"] = srcCfg.Name
+		} else {
+			igdbObj["provider"] = c.Cloud.Provider
+		}
 		if f.HasRusVariant {
 			igdbObj["has_rus_variant"] = true
 			fm.Tags = append(fm.Tags, "RUS variant")
@@ -511,22 +690,46 @@ func (a *App) effectiveCatalogs(c config.Config) map[string]scanner.Catalog {
 	return out
 }
 
-// serveCloudPKG handles /cloud/pkg/<relpath> with HTTP 302 direct redirect (default) or NAS proxy.
+// serveCloudPKG handles /cloud/pkg/[<source_id>/]<relpath> with HTTP 302 direct redirect (default) or NAS proxy.
 func (a *App) serveCloudPKG(w http.ResponseWriter, r *http.Request) {
 	c := a.Config()
-	if !c.Cloud.Enabled || strings.TrimSpace(c.Cloud.BaseURL) == "" {
-		fail(w, 404, "cloud storage is not enabled")
-		return
-	}
+	sources := effectiveCloudSources(c)
 	rawRel := strings.TrimPrefix(r.URL.Path, "/cloud/pkg/")
 	unesc, err := url.PathUnescape(rawRel)
 	if err != nil || unesc == "" || strings.Contains(unesc, "..") || !strings.HasSuffix(strings.ToLower(unesc), ".pkg") {
 		fail(w, 400, "invalid cloud package path")
 		return
 	}
-	target := cloudJoinURL(c.Cloud.BaseURL, unesc, c.Cloud.Token)
-	if !c.Cloud.ProxyDownloads {
-		a.Engine().Log("Cloud 302 redirect -> " + unesc)
+	var chosen config.CloudSource
+	found := false
+	relPath := unesc
+	if slash := strings.IndexByte(unesc, '/'); slash > 0 {
+		maybeID := unesc[:slash]
+		for _, s := range sources {
+			if s.ID == maybeID && s.Enabled && strings.TrimSpace(s.BaseURL) != "" {
+				chosen = s
+				relPath = unesc[slash+1:]
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		for _, s := range sources {
+			if s.Enabled && strings.TrimSpace(s.BaseURL) != "" && s.Provider != "torbox" {
+				chosen = s
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		fail(w, 404, "cloud storage source not enabled")
+		return
+	}
+	target := cloudJoinURL(chosen.BaseURL, relPath, chosen.Token)
+	if !chosen.ProxyDownloads {
+		a.Engine().Log("Cloud 302 redirect (" + chosen.Name + ") -> " + relPath)
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
@@ -540,8 +743,8 @@ func (a *App) serveCloudPKG(w http.ResponseWriter, r *http.Request) {
 	if rng := r.Header.Get("Range"); rng != "" {
 		req.Header.Set("Range", rng)
 	}
-	if c.Cloud.Username != "" {
-		req.SetBasicAuth(c.Cloud.Username, c.Cloud.Password)
+	if chosen.Username != "" {
+		req.SetBasicAuth(chosen.Username, chosen.Password)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -574,6 +777,24 @@ func redactedCloudResp(c config.Config, cache CloudCatalogCache) map[string]any 
 	if filesOut == nil {
 		filesOut = []CloudFileEntry{}
 	}
+	sources := effectiveCloudSources(c)
+	redactedSources := make([]map[string]any, 0, len(sources))
+	for _, s := range sources {
+		redactedSources = append(redactedSources, map[string]any{
+			"id":              s.ID,
+			"name":            s.Name,
+			"provider":        s.Provider,
+			"enabled":         s.Enabled,
+			"base_url":        s.BaseURL,
+			"index_url":       s.IndexURL,
+			"category":        s.Category,
+			"username":        s.Username,
+			"password_set":    s.Password != "",
+			"token_set":       s.Token != "",
+			"api_key_set":     s.APIKey != "",
+			"proxy_downloads": s.ProxyDownloads,
+		})
+	}
 	return map[string]any{
 		"enabled":           c.Cloud.Enabled,
 		"provider":          c.Cloud.Provider,
@@ -585,6 +806,7 @@ func redactedCloudResp(c config.Config, cache CloudCatalogCache) map[string]any 
 		"token_set":         c.Cloud.Token != "",
 		"storage_mode":      cloudStorageMode(c),
 		"proxy_downloads":   c.Cloud.ProxyDownloads,
+		"sources":           redactedSources,
 		"scanned_at":        cache.ScannedAt,
 		"file_count":        readyCount,
 		"downloading_count": downloadingCount,
@@ -609,47 +831,97 @@ func (a *App) cloudAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		Enabled        bool   `json:"enabled"`
-		Provider       string `json:"provider"`
-		BaseURL        string `json:"base_url"`
-		IndexURL       string `json:"index_url"`
-		Category       string `json:"category"`
-		Username       string `json:"username"`
-		Password       string `json:"password"`
-		Token          string `json:"token"`
-		StorageMode    string `json:"storage_mode"`
-		ProxyDownloads bool   `json:"proxy_downloads"`
+		Enabled        bool                 `json:"enabled"`
+		Provider       string               `json:"provider"`
+		BaseURL        string               `json:"base_url"`
+		IndexURL       string               `json:"index_url"`
+		Category       string               `json:"category"`
+		Username       string               `json:"username"`
+		Password       string               `json:"password"`
+		Token          string               `json:"token"`
+		StorageMode    string               `json:"storage_mode"`
+		ProxyDownloads bool                 `json:"proxy_downloads"`
+		Sources        []config.CloudSource `json:"sources"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	a.mu.Lock()
 	next := a.cfg
-	next.Cloud.Enabled = b.Enabled
-	next.Cloud.Provider = strings.TrimSpace(b.Provider)
-	if next.Cloud.Provider == "" {
-		next.Cloud.Provider = "feral"
-	}
-	next.Cloud.BaseURL = strings.TrimSpace(b.BaseURL)
-	next.Cloud.IndexURL = strings.TrimSpace(b.IndexURL)
-	cat := strings.TrimSpace(b.Category)
-	if cat == "" || !config.SafeName.MatchString(cat) {
-		cat = "games"
-	}
-	next.Cloud.Category = cat
-	next.Cloud.Username = strings.TrimSpace(b.Username)
-	if b.Password != "" {
-		next.Cloud.Password = b.Password
-	}
-	if b.Token != "" {
-		next.Cloud.Token = b.Token
-	}
 	sm := strings.ToLower(strings.TrimSpace(b.StorageMode))
 	if sm != "internal" && sm != "cloud" && sm != "both" {
-		sm = "both"
+		sm = cloudStorageMode(next)
 	}
 	next.Cloud.StorageMode = sm
-	next.Cloud.ProxyDownloads = b.ProxyDownloads
+	if b.Sources != nil {
+		prevByID := map[string]config.CloudSource{}
+		for _, ps := range effectiveCloudSources(next) {
+			prevByID[ps.ID] = ps
+		}
+		clean := make([]config.CloudSource, 0, len(b.Sources))
+		for i, src := range b.Sources {
+			src.ID = strings.TrimSpace(src.ID)
+			if src.ID == "" {
+				src.ID = fmt.Sprintf("cloud-%d", i+1)
+			}
+			src.Provider = defaultStr(src.Provider, "feral")
+			src.Name = defaultStr(src.Name, src.Provider)
+			src.BaseURL = strings.TrimSpace(src.BaseURL)
+			src.IndexURL = strings.TrimSpace(src.IndexURL)
+			src.Username = strings.TrimSpace(src.Username)
+			if src.Category == "" || !config.SafeName.MatchString(src.Category) {
+				src.Category = "games"
+			}
+			if prev, ok := prevByID[src.ID]; ok {
+				if src.Password == "" {
+					src.Password = prev.Password
+				}
+				if src.Token == "" {
+					src.Token = prev.Token
+				}
+				if src.APIKey == "" {
+					src.APIKey = prev.APIKey
+				}
+			}
+			clean = append(clean, src)
+		}
+		next.Cloud.Sources = clean
+		// Keep legacy single-source fields synced to first active non-TorBox source.
+		next.Cloud.Enabled = false
+		for _, src := range clean {
+			if src.Enabled {
+				next.Cloud.Enabled = true
+				next.Cloud.Provider = src.Provider
+				next.Cloud.BaseURL = src.BaseURL
+				next.Cloud.IndexURL = src.IndexURL
+				next.Cloud.Category = src.Category
+				next.Cloud.Username = src.Username
+				next.Cloud.Password = src.Password
+				next.Cloud.Token = src.Token
+				next.Cloud.ProxyDownloads = src.ProxyDownloads
+				break
+			}
+		}
+	} else {
+		next.Cloud.Enabled = b.Enabled
+		next.Cloud.Provider = defaultStr(b.Provider, "feral")
+		next.Cloud.BaseURL = strings.TrimSpace(b.BaseURL)
+		next.Cloud.IndexURL = strings.TrimSpace(b.IndexURL)
+		cat := strings.TrimSpace(b.Category)
+		if cat == "" || !config.SafeName.MatchString(cat) {
+			cat = "games"
+		}
+		next.Cloud.Category = cat
+		next.Cloud.Username = strings.TrimSpace(b.Username)
+		if b.Password != "" {
+			next.Cloud.Password = b.Password
+		}
+		if b.Token != "" {
+			next.Cloud.Token = b.Token
+		}
+		next.Cloud.ProxyDownloads = b.ProxyDownloads
+		next.Cloud.Sources = nil
+	}
 	if err := next.Validate(); err != nil {
 		a.mu.Unlock()
 		fail(w, 400, err.Error())
@@ -672,6 +944,7 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
+		SourceID string `json:"source_id"`
 		BaseURL  string `json:"base_url"`
 		IndexURL string `json:"index_url"`
 		Username string `json:"username"`
@@ -681,6 +954,14 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 	_ = decode(w, r, &b)
 	c := a.Config()
 	cc := c.Cloud
+	if sid := strings.TrimSpace(b.SourceID); sid != "" {
+		for _, s := range effectiveCloudSources(c) {
+			if s.ID == sid {
+				cc = sourceToCloudConfig(s)
+				break
+			}
+		}
+	}
 	if strings.TrimSpace(b.BaseURL) != "" {
 		cc.BaseURL = strings.TrimSpace(b.BaseURL)
 	}
@@ -695,6 +976,10 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Token != "" {
 		cc.Token = b.Token
+	}
+	if strings.TrimSpace(cc.BaseURL) == "" {
+		fail(w, 400, "base_url is required to test this source")
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), cloudScanTimeout)
 	defer cancel()
@@ -726,42 +1011,43 @@ func (a *App) cloudScanAPI(w http.ResponseWriter, r *http.Request) {
 		fail(w, 405, "POST required")
 		return
 	}
+	var b struct {
+		Force bool `json:"force"`
+	}
+	_ = decode(w, r, &b)
 	c := a.Config()
-	if !c.Cloud.Enabled || strings.TrimSpace(c.Cloud.BaseURL) == "" {
-		fail(w, 400, "enable cloud storage and set base_url first")
+	if !a.hasEnabledCloudSource(c) {
+		fail(w, 400, "enable at least one cloud storage source (e.g. Feral Hosting) first")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
-	files, total, err := scanCloudSource(ctx, c.Cloud, c.Scan.IgnoreRusOnly)
-	nowStr := time.Now().UTC().Format(time.RFC3339)
-	a.mu.Lock()
-	cache := a.loadCloudCacheLocked()
-	prevFiles := append([]CloudFileEntry(nil), cache.Files...)
-	a.mu.Unlock()
+	_, _, err := a.runCloudScanTask(ctx, c, b.Force)
 	if err != nil {
-		a.mu.Lock()
-		cache.LastError = err.Error()
-		_ = a.saveCloudCacheLocked(cache)
-		a.mu.Unlock()
 		fail(w, 502, "Cloud scan failed: "+err.Error())
 		return
 	}
-	// Enrich ready cloud PKGs via HTTP Range (param.sfo + icon0.png) and IGDB (covers, screenshots, trailers, descriptions).
-	files = a.enrichCloudFiles(ctx, c, files, prevFiles)
-	total = 0
-	for _, f := range files {
-		total += f.SizeBytes
-	}
 	a.mu.Lock()
-	cache = CloudCatalogCache{
-		ScannedAt:  nowStr,
-		Provider:   c.Cloud.Provider,
-		BaseURL:    c.Cloud.BaseURL,
-		TotalBytes: total,
-		Files:      files,
-	}
-	_ = a.saveCloudCacheLocked(cache)
+	cache := a.loadCloudCacheLocked()
 	a.mu.Unlock()
 	jsonOut(w, 200, redactedCloudResp(c, cache))
+}
+
+func (a *App) cloudScanTaskAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		fail(w, 405, "POST required")
+		return
+	}
+	var b struct {
+		Force bool `json:"force"`
+	}
+	_ = decode(w, r, &b)
+	c := a.Config()
+	if !a.hasEnabledCloudSource(c) {
+		a.taskFinish("cloud-scan", "complete", "No active cloud HTTP sources configured (Storage Mode: "+cloudStorageMode(c)+").", "")
+		jsonOut(w, 200, map[string]any{"started": false, "storage_mode": cloudStorageMode(c)})
+		return
+	}
+	go a.runCloudScanTask(a.ctx, c, b.Force)
+	jsonOut(w, 202, map[string]any{"started": true, "force": b.Force, "storage_mode": cloudStorageMode(c)})
 }

@@ -17,7 +17,7 @@ async function loadLang(){
  }
 }
 function translateChrome(){
- const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',saves:'nav.saves',activate:'nav.activate',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',audit:'nav.audit',clients:'nav.clients',analytics:'nav.analytics',downloads:'nav.downloads',logs:'nav.logs',users:'nav.users'};
+ const map={games:'nav.games',tags:'nav.tags',videos:'nav.videos',feeds:'nav.feeds',consoles:'nav.consoles',saves:'nav.saves',activate:'nav.activate',storage:'nav.storage',folders:'nav.folders',scanning:'nav.scanning',metadata:'nav.metadata',general:'nav.general',status:'nav.status',tasks:'nav.tasks',audit:'nav.audit',clients:'nav.clients',analytics:'nav.analytics',downloads:'nav.downloads',logs:'nav.logs',users:'nav.users'};
  for(const [nav,key] of Object.entries(map)){
   const a=document.querySelector(`.sidebar-nav a[data-nav="${nav}"]`);
   if(!a)continue;
@@ -1010,8 +1010,8 @@ async function library(){
    }
   });
   if(!all.length){
-   const empty=el('div',undefined,'empty');empty.append(el('h3','No packages published yet'),el('p','Add your package folder and start a scan in Settings > Folders.'));
-   const link=el('a','Open Folders');link.href='/admin?tab=folders';empty.append(link);viewHost.append(empty);return;
+   const empty=el('div',undefined,'empty');empty.append(el('h3','No packages published yet'),el('p','Add your package folder or cloud storage source in Settings > Storage.'));
+   const link=el('a','Open Storage');link.href='/admin?tab=storage';empty.append(link);viewHost.append(empty);return;
   }
   if(!list.length){viewHost.append(el('p','No matches. Try another search or clear the filters.','empty'));return;}
 
@@ -1538,7 +1538,7 @@ function applyRoleChrome(session){
  scheduleSessionExpiry(session);
  renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
- for(const nav of ['tags','videos','feeds','folders','cloud','scanning','metadata','general','status','tasks','audit','clients','analytics','downloads','logs','users','settings-gear']){
+ for(const nav of ['tags','videos','feeds','storage','folders','cloud','scanning','metadata','general','status','tasks','audit','clients','analytics','downloads','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;
  }
@@ -1719,16 +1719,33 @@ async function consolesPage(){
   content.append(card);
  }
 }
-function mappingEditor(parent,c){
- const wrap=el('div');parent.append(wrap);const rows=[];
+function mappingEditor(parent,c,opts={}){
+ const bar=el('div',undefined,'storage-action-bar');
+ const left=el('div',undefined,'row');
+ const right=el('div',undefined,'row');
+ const wrap=el('div');
+ const rows=[];
  function add(m={id:'folder-'+Math.random().toString(36).slice(2,9),path:c.data_dir==='/data'?'/packages':'',category:'games',enabled:true}){
  const box=el('div',undefined,'mapping'),path=field(box,'Package folder',m.path,'text',c.data_dir==='/data'?'Use /packages for the mounted games folder. Other host folders need a Compose mount.':'Choose a folder on the computer running the server. Subfolders are included.');path.placeholder=c.data_dir==='/data'?'/packages':'C:\\PS4Packages or /srv/ps4';
  const controls=el('div',undefined,'row');controls.append(button('Browse folders',()=>browse(path)),button('Remove',()=>{box.remove();rows.splice(rows.indexOf(row),1)}));box.append(controls);
  const grid=el('div',undefined,'form-grid'),cat=field(grid,'Feed category',m.category,'text','Use games, updates, dlc, or your own short name.'),enabled=field(grid,'Include this folder',m.enabled,'checkbox');box.append(grid);
  const advanced=el('details');advanced.append(el('summary','Folder identifier'));const id=field(advanced,'Stable mapping ID',m.id,'text','Generated automatically. Keep it unchanged to reuse cached scans.');box.append(advanced);
- const row={box,id,path,cat,enabled};rows.push(row);wrap.append(box);
+ const row={box,id,path,cat,enabled};rows.push(row);wrap.prepend(box);
  }
- for(const m of c.mappings||[])add(m);parent.append(button('Add folder',()=>add()));return()=>rows.map(r=>({id:r.id.value.trim(),path:r.path.value.trim(),category:r.cat.value.trim(),enabled:r.enabled.checked}));
+ const addBtn=button('+ Add Folder',()=>add(),'primary');
+ left.append(addBtn);
+ if(opts.onSave){
+  left.append(button('Save Folders',async()=>{
+   await opts.onSave(rows.map(r=>({id:r.id.value.trim(),path:r.path.value.trim(),category:r.cat.value.trim(),enabled:r.enabled.checked})));
+  },'primary'));
+ }
+ if(opts.extraButtons){for(const b of opts.extraButtons)right.append(b);}
+ bar.append(left,right);
+ parent.append(bar,wrap);
+ for(const m of c.mappings||[])add(m);
+ // Keep initial order matching saved mappings (add prepends so reverse when loading)
+ const children=[...wrap.children].reverse();wrap.replaceChildren(...children);
+ return()=>rows.map(r=>({id:r.id.value.trim(),path:r.path.value.trim(),category:r.cat.value.trim(),enabled:r.enabled.checked}));
 }
 async function browse(input){
  const d=el('dialog'),body=el('div',undefined,'browser'),path=el('input'),error=el('p',undefined,'error');path.value=input.value||'';path.setAttribute('aria-label','Directory path');
@@ -1859,9 +1876,11 @@ function securityFields(parent,c){
  };
 }
 async function admin(){
- const tab=new URLSearchParams(location.search).get('tab')||'status';
+ const rawTab=new URLSearchParams(location.search).get('tab')||'status';
+ const isStorageRoute=(rawTab==='storage'||rawTab==='folders'||rawTab==='cloud');
+ const tab=isStorageRoute?'storage':rawTab;
  setActiveNav(tab);
- const titles={folders:'Package Folders',cloud:'Cloud Storage (Feral Hosting / Remote HTTP)',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',analytics:'Analytics & World Map',downloads:'Global Download History',logs:'System Logs',users:'Users & Administrators'};
+ const titles={storage:'Storage',scanning:'Scanning Settings',metadata:'Metadata & IGDB',general:'General & UI Settings',status:'System Status',tasks:'Tasks',audit:'Library Audit & PKG Health',clients:'Connected Consoles & IPs',analytics:'Analytics & World Map',downloads:'Global Download History',logs:'System Logs',users:'Users & Administrators'};
  heading.textContent=titles[tab]||'Settings';
  let refreshing=false;const session=await api('auth/session');csrf=session.csrf;savedIGDBSecret=Boolean(session.igdb_secret_set);applyRoleChrome(session);document.querySelector('#logout').hidden=false;
  if(session.user&&session.user.role&&session.user.role!=='admin'){
@@ -1869,11 +1888,150 @@ async function admin(){
   return;
  }
 
- if(tab==='cloud'){
-  const cfg=await api('cloud');
-  const kpi=el('div',undefined,'stats');kpi.style.marginBottom='16px';
-  const modeLabels={both:'Both (Internal + Cloud)',internal:'Internal Storage (NAS)',cloud:'Cloud Storage (Remote)'};
+ if(tab==='storage'){
+  const qs=new URLSearchParams(location.search);
+  let activeSub=qs.get('sub')||(rawTab==='cloud'?'cloud':'internal');
+  if(activeSub!=='internal'&&activeSub!=='cloud')activeSub='internal';
+
+  const [srvCfg,cloudInit]=await Promise.all([api('settings'),api('cloud')]);
+  let cloudCfg=cloudInit;
+  let activeMode=cloudCfg.storage_mode||'both';
+  const modeMeta={
+   both:{title:'Both Storages',desc:'Internal NAS folders + all enabled Cloud sources.'},
+   internal:{title:'Internal Storage Only',desc:'Only local NAS package folders are scanned & served.'},
+   cloud:{title:'Cloud Storage Only',desc:'Only enabled Cloud sources are scanned & served.'}
+  };
+  const modeLabels={both:'Both (Internal + Cloud)',internal:'Internal Storage Only',cloud:'Cloud Storage Only'};
+
+  // Draft cloud sources array (supports unlimited providers).
+  let sources=(Array.isArray(cloudCfg.sources)?cloudCfg.sources:[]).map(s=>({...s,_pw:'',_tok:'',_ak:''}));
+  if(!sources.length&&cloudCfg.base_url){
+   sources=[{
+    id:'feral-1',name:'Feral Hosting',provider:cloudCfg.provider||'feral',enabled:Boolean(cloudCfg.enabled),
+    base_url:cloudCfg.base_url,index_url:cloudCfg.index_url||'',category:cloudCfg.category||'games',
+    username:cloudCfg.username||'',password_set:Boolean(cloudCfg.password_set),token_set:Boolean(cloudCfg.token_set),
+    api_key_set:false,proxy_downloads:Boolean(cloudCfg.proxy_downloads),_pw:'',_tok:'',_ak:''
+   }];
+  }
+
+  const modePanel=el('div',undefined,'panel');
+  modePanel.append(el('h2','Storage Source Mode'));
+  modePanel.append(el('p','Controls which storage(s) feed your Playarr library, PS4 feeds, Library Scan, Artwork Caching, and HLS Video tasks.','muted'));
+  const modeGrid=el('div',undefined,'storage-mode-grid');
+  const modeBtns={};
+  const renderModeButtons=()=>{
+   for(const [k,b] of Object.entries(modeBtns))b.classList.toggle('active',k===activeMode);
+  };
+  const saveCloudPayload=async(newMode)=>{
+   const m=newMode||activeMode;
+   const payload={
+    storage_mode:m,
+    sources:sources.map((s,i)=>({
+     id:(s.id||'').trim()||`cloud-${i+1}`,
+     name:(s.name||'').trim()||(s.provider==='torbox'?'TorBox':'Feral Hosting'),
+     provider:s.provider||'feral',
+     enabled:Boolean(s.enabled),
+     base_url:(s.base_url||'').trim(),
+     index_url:(s.index_url||'').trim(),
+     category:(s.category||'games').trim()||'games',
+     username:(s.username||'').trim(),
+     password:s._pw||'',
+     token:s._tok||'',
+     api_key:s._ak||'',
+     proxy_downloads:Boolean(s.proxy_downloads)
+    }))
+   };
+   const saved=await api('cloud','PUT',payload);
+   cloudCfg=saved;
+   activeMode=saved.storage_mode||m;
+   sources=(saved.sources||[]).map(s=>({...s,_pw:'',_tok:'',_ak:''}));
+   renderModeButtons();
+   renderSubTabs();
+   renderKPI(saved);
+   renderFiles(saved);
+   renderSources();
+   return saved;
+  };
+  for(const k of ['both','internal','cloud']){
+   const b=document.createElement('button');
+   b.type='button';
+   b.className='storage-mode-card'+(activeMode===k?' active':'');
+   b.append(el('strong',modeMeta[k].title),el('span',modeMeta[k].desc));
+   b.onclick=async()=>{
+    if(activeMode===k)return;
+    const prev=activeMode;
+    activeMode=k;
+    renderModeButtons();
+    try{
+     await saveCloudPayload(k);
+     notify(`Storage mode set to: ${modeLabels[k]}. All tasks now follow this mode.`);
+    }catch(e){
+     activeMode=prev;
+     renderModeButtons();
+     notify(e.message,true);
+    }
+   };
+   modeBtns[k]=b;
+   modeGrid.append(b);
+  }
+  modePanel.append(modeGrid);
+
+  const tabBar=el('div',undefined,'storage-subtabs');
+  const internalPane=el('div');
+  const cloudPane=el('div');
+  const renderSubTabs=()=>{
+   tabBar.replaceChildren();
+   const intCount=(srvCfg.mappings||[]).length;
+   const cldActive=sources.filter(s=>s.enabled).length;
+   const mk=(key,label,count)=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='storage-subtab'+(activeSub===key?' active':'');
+    btn.append(document.createTextNode(label));
+    const pill=el('span',String(count),'pill-count');
+    btn.append(pill);
+    btn.onclick=()=>{
+     activeSub=key;
+     internalPane.hidden=(activeSub!=='internal');
+     cloudPane.hidden=(activeSub!=='cloud');
+     const u=new URL(location.href);
+     u.searchParams.set('tab','storage');
+     u.searchParams.set('sub',key);
+     history.replaceState(null,'',u.toString());
+     renderSubTabs();
+    };
+    return btn;
+   };
+   tabBar.append(mk('internal','Internal Storage',intCount),mk('cloud','Cloud Storage',cldActive));
+  };
+
+  // --- INTERNAL STORAGE PANE ---
+  const intPanel=el('div',undefined,'panel');
+  intPanel.append(el('h2','Internal Storage Folders'));
+  intPanel.append(el('p','Local or Docker-mounted folders containing .pkg files. Subfolders are scanned recursively.','muted'));
+  mappingEditor(intPanel,srvCfg,{
+   onSave:async(mappings)=>{
+    const b=await api('settings','PUT',{...srvCfg,mappings});
+    srvCfg.mappings=mappings;
+    renderSubTabs();
+    notify(b.restart_required?'Folders saved. Restart required for network/data changes.':'Internal folders saved.');
+   },
+   extraButtons:[
+    button('▶ Scan Library',async()=>{
+     await api('scan','POST',{force:false});
+     notify('Library scan started (respecting Storage Source Mode).');
+    })
+   ]
+  });
+  internalPane.append(intPanel);
+
+  // --- CLOUD STORAGE PANE ---
+  const kpi=el('div',undefined,'stats');kpi.style.marginBottom='14px';
   const filesWrap=el('div');filesWrap.style.marginTop='16px';
+  const sourcesList=el('div');
+  const cloudStatus=el('p',cloudCfg.last_error?'Last error: '+cloudCfg.last_error:(cloudCfg.scanned_at?'Last scan: '+new Date(cloudCfg.scanned_at).toLocaleString():'Not scanned yet.'),cloudCfg.last_error?'error':'muted');
+  cloudStatus.style.margin='6px 0 0';
+
   const renderFiles=d=>{
    filesWrap.replaceChildren();
    const list=d.files||[];
@@ -1881,17 +2039,28 @@ async function admin(){
    const fp=el('div',undefined,'panel');
    fp.append(el('h2',`Indexed Cloud Files (${list.length})`));
    const tbl=el('table',undefined,'sonarr-table');
-   tbl.innerHTML='<thead><tr><th>Status</th><th>Game / File</th><th>Title ID</th><th>Type / Version</th><th>Size</th></tr></thead>';
+   tbl.innerHTML='<thead><tr><th>Source</th><th>Status</th><th>Game / File</th><th>Title ID</th><th>Type / Version</th><th>Size</th></tr></thead>';
    const tb=el('tbody');
    for(const f of list){
     const tr=el('tr');
+    const tdSrc=el('td');
+    tdSrc.append(el('span',f.source_name||f.source_id||'Cloud','chip'));
     const tdSt=el('td');
     const badge=el('span',f.downloading?'Downloading':'Ready','chip');
     if(f.downloading){badge.style.background='rgba(245,158,11,0.18)';badge.style.color='#fbbf24';badge.style.borderColor='rgba(251,191,36,0.45)'}
     else{badge.style.background='rgba(16,185,129,0.18)';badge.style.color='#34d399';badge.style.borderColor='rgba(52,211,153,0.45)'}
     tdSt.append(badge);
-    const tdN=el('td');tdN.append(el('strong',f.name||f.rel_path),el('div',f.rel_path,'pkg-path'));
-    tr.append(tdSt,tdN,el('td',f.title_id||'—'),el('td',`${f.type||'game'} · v${f.version||'—'}`),el('td',f.size_bytes?formatSize(f.size_bytes):'—'));
+    const tdN=el('td');
+    const nameRow=el('div');nameRow.style.display='flex';nameRow.style.alignItems='center';nameRow.style.gap='6px';nameRow.style.flexWrap='wrap';
+    nameRow.append(el('strong',f.name||f.rel_path));
+    if(f.has_rus_variant){
+     const rv=el('span','RU variant','chip');
+     rv.title='A matching [RUS] file was ignored on this source';
+     rv.style.fontSize='10.5px';rv.style.background='rgba(245,158,11,0.16)';rv.style.color='#fcd34d';
+     nameRow.append(rv);
+    }
+    tdN.append(nameRow,el('div',f.rel_path,'pkg-path'));
+    tr.append(tdSrc,tdSt,tdN,el('td',f.title_id||'—'),el('td',`${f.type||'game'} · v${f.version||'—'}`),el('td',f.size_bytes?formatSize(f.size_bytes):'—'));
     tb.append(tr);
    }
    tbl.append(tb);fp.append(tbl);filesWrap.append(fp);
@@ -1899,88 +2068,183 @@ async function admin(){
   const renderKPI=d=>{
    kpi.replaceChildren();
    for(const [v,l] of [
-    [modeLabels[d.storage_mode]||'Both','active storage mode'],
+    [modeLabels[d.storage_mode||activeMode]||'Both','active storage mode'],
+    [sources.filter(s=>s.enabled).length,'active cloud sources'],
     [d.file_count||0,'ready cloud PKGs'],
     [d.downloading_count||0,'downloading (.pkg.part)'],
     [formatSize(d.total_bytes||0),'cloud library size']
    ]){
     const st=el('div',undefined,'stat');st.append(el('strong',String(v)),el('span',l));kpi.append(st);
    }
-   renderFiles(d);
   };
-  renderKPI(cfg);
 
-  const panel=el('div',undefined,'panel');
-  panel.append(el('h2','Storage Source Mode'));
-  panel.append(el('p','Choose which games appear in your Playarr library, web UI, and PS4 feeds.','muted'));
-  const modeLbl=el('label','Visible games source');
-  const modeSel=el('select');
-  for(const [v,l] of [
-   ['both','Both storages (Internal NAS + Cloud Storage)'],
-   ['internal','Internal Storage only (Local NAS)'],
-   ['cloud','Cloud Storage only (Feral Hosting / Remote)']
-  ]){const o=el('option',l);o.value=v;if((cfg.storage_mode||'both')===v)o.selected=true;modeSel.append(o)}
-  modeLbl.append(modeSel);
-  panel.append(modeLbl);
+  const renderSources=()=>{
+   sourcesList.replaceChildren();
+   if(!sources.length){
+    const empty=el('div',undefined,'panel');
+    empty.append(el('p','No cloud storage sources yet. Click "+ Add Cloud Source" above to add Feral Hosting, any HTTP/Nginx folder, or TorBox (coming soon).','muted'));
+    sourcesList.append(empty);
+    return;
+   }
+   sources.forEach((src,idx)=>{
+    const isTorbox=src.provider==='torbox';
+    const card=el('div',undefined,'cloud-source-card'+(isTorbox?' torbox':'')+(!src.enabled?' disabled':''));
 
-  const conn=el('div',undefined,'panel');conn.style.marginTop='16px';
-  conn.append(el('h2','Cloud / Feral Hosting Connection'));
-  conn.append(el('p','Point Playarr at your Feral Hosting Nginx folder (or any HTTP/HTTPS directory or JSON index). PS4 downloads go straight from Feral via HTTP 302 (0 MB NAS traffic).','muted'));
+    const head=el('div',undefined,'cloud-source-head');
+    const titleWrap=el('div',undefined,'cloud-source-title');
 
-  const enabledChk=field(conn,'Enable Cloud Storage',Boolean(cfg.enabled),'checkbox');
-  const baseIn=field(conn,'Cloud / Feral Base URL',cfg.base_url||'','url','Example: https://server.feralhosting.com/username/games/');
-  const catIn=field(conn,'Feed category name',cfg.category||'games','text','Usually "games".');
-  const idxIn=field(conn,'Optional JSON Index URL (leave blank for Nginx autoindex)',cfg.index_url||'','url','Leave blank if using a normal symlinked folder on Feral.');
-  const userIn=field(conn,'Basic Auth Username (optional)',cfg.username||'','text');
-  const passIn=field(conn,'Basic Auth Password (optional)','','password',cfg.password_set?'Saved on server. Leave blank to keep existing.':'');
-  const tokIn=field(conn,'Secret ?token= parameter (optional)','','password',cfg.token_set?'Saved on server. Leave blank to keep existing.':'Appended to download redirects if your Nginx validates a token.');
-  const proxyChk=field(conn,'Proxy downloads through NAS (off = direct HTTP 302 from Feral — recommended)',Boolean(cfg.proxy_downloads),'checkbox');
+    const enWrap=document.createElement('label');
+    enWrap.style.display='inline-flex';enWrap.style.alignItems='center';enWrap.style.gap='6px';enWrap.style.margin='0';enWrap.style.cursor='pointer';
+    const enChk=document.createElement('input');enChk.type='checkbox';enChk.checked=Boolean(src.enabled);
+    enChk.onchange=()=>{src.enabled=enChk.checked;card.classList.toggle('disabled',!src.enabled);renderSubTabs();};
+    enWrap.append(enChk,el('span','Enabled'));
 
-  const statusMsg=el('p',cfg.last_error?'Last error: '+cfg.last_error:(cfg.scanned_at?'Last scan: '+new Date(cfg.scanned_at).toLocaleString():'Not scanned yet.'),cfg.last_error?'error':'muted');
-  statusMsg.style.marginTop='12px';
+    const nameIn=document.createElement('input');nameIn.type='text';nameIn.value=src.name||'';nameIn.placeholder='Source name';
+    nameIn.oninput=()=>{src.name=nameIn.value;};
 
-  const acts=el('div',undefined,'row');acts.style.gap='8px';acts.style.flexWrap='wrap';acts.style.marginTop='14px';
-  const payload=()=>({
-   enabled:enabledChk.checked,provider:'feral',base_url:baseIn.value.trim(),index_url:idxIn.value.trim(),
-   category:catIn.value.trim()||'games',username:userIn.value.trim(),password:passIn.value,token:tokIn.value,
-   storage_mode:modeSel.value,proxy_downloads:proxyChk.checked
-  });
-  acts.append(
-   button('Save Cloud Settings',async()=>{
-    const saved=await api('cloud','PUT',payload());
-    passIn.value='';tokIn.value='';renderKPI(saved);
-    notify('Cloud storage settings saved.');
+    const provSel=document.createElement('select');
+    for(const [v,l] of [
+     ['feral','Feral Hosting / Remote HTTP'],
+     ['torbox','TorBox API (coming soon)']
+    ]){
+     const o=el('option',l);o.value=v;if((src.provider||'feral')===v)o.selected=true;provSel.append(o);
+    }
+    provSel.onchange=()=>{
+     src.provider=provSel.value;
+     if(src.provider==='torbox'&&(!src.name||src.name==='Feral Hosting'))src.name='TorBox';
+     if(src.provider==='feral'&&src.name==='TorBox')src.name='Feral Hosting';
+     renderSources();
+    };
+
+    const stChip=el('span',isTorbox?'Coming Soon':(src.enabled?'Active':'Disabled'),'chip');
+    if(isTorbox){stChip.style.background='rgba(168,85,247,0.2)';stChip.style.color='#d8b4fe';stChip.style.borderColor='rgba(168,85,247,0.45)';}
+    else if(src.enabled){stChip.style.background='rgba(16,185,129,0.18)';stChip.style.color='#34d399';stChip.style.borderColor='rgba(52,211,153,0.45)';}
+
+    titleWrap.append(enWrap,nameIn,provSel,stChip);
+
+    const rmBtn=button('Remove',()=>{
+     if(!confirm(`Remove cloud source "${src.name||src.id}"?`))return;
+     sources.splice(idx,1);
+     renderSources();
+     renderSubTabs();
+    },'icon-btn');
+    rmBtn.style.color='#f87171';
+    head.append(titleWrap,rmBtn);
+    card.append(head);
+
+    if(isTorbox){
+     card.append(el('p','TorBox API integration is scheduled next. Save your API key here now — active scanning will skip TorBox sources until the TorBox provider is enabled in a future release.','muted'));
+     const akIn=field(card,'TorBox API Key (reserved for upcoming integration)',src._ak||'','password',src.api_key_set?'Saved on server. Leave blank to keep existing.':'Optional placeholder — stored securely on server.');
+     akIn.oninput=()=>{src._ak=akIn.value;};
+     const idIn=field(card,'Source ID',src.id||'','text','Unique identifier for this cloud source.');
+     idIn.oninput=()=>{src.id=idIn.value.trim();};
+    }else{
+     const grid=el('div',undefined,'form-grid');
+     const baseIn=field(grid,'Base URL (Nginx autoindex or HTTP folder)',src.base_url||'','url','Example: https://server.feralhosting.com/username/games/');
+     baseIn.oninput=()=>{src.base_url=baseIn.value.trim();};
+     const catIn=field(grid,'Feed category',src.category||'games','text','Usually "games".');
+     catIn.oninput=()=>{src.category=catIn.value.trim();};
+     card.append(grid);
+
+     const adv=el('details');adv.style.marginTop='8px';
+     adv.append(el('summary','Authentication & Advanced'));
+     const idxIn=field(adv,'Optional JSON Index URL (leave blank for Nginx autoindex)',src.index_url||'','url');
+     idxIn.oninput=()=>{src.index_url=idxIn.value.trim();};
+     const agrid=el('div',undefined,'form-grid');
+     const uIn=field(agrid,'Basic Auth Username (optional)',src.username||'','text');
+     uIn.oninput=()=>{src.username=uIn.value.trim();};
+     const pIn=field(agrid,'Basic Auth Password (optional)',src._pw||'','password',src.password_set?'Saved on server. Leave blank to keep existing.':'');
+     pIn.oninput=()=>{src._pw=pIn.value;};
+     const tIn=field(agrid,'Secret ?token= parameter (optional)',src._tok||'','password',src.token_set?'Saved on server. Leave blank to keep existing.':'Appended to download redirects if your Nginx validates a token.');
+     tIn.oninput=()=>{src._tok=tIn.value;};
+     const idIn=field(agrid,'Stable Source ID',src.id||'','text','Used in /cloud/pkg/<source_id>/... URLs.');
+     idIn.oninput=()=>{src.id=idIn.value.trim();};
+     adv.append(agrid);
+     const prxChk=field(adv,'Proxy downloads through NAS (off = direct HTTP 302 — recommended)',Boolean(src.proxy_downloads),'checkbox');
+     prxChk.onchange=()=>{src.proxy_downloads=prxChk.checked;};
+     card.append(adv);
+
+     const msg=el('p','','muted');msg.style.margin='8px 0 0';
+     const acts=el('div',undefined,'row');acts.style.gap='8px';acts.style.marginTop='10px';
+     acts.append(
+      button('Test Connection',async()=>{
+       msg.className='muted';msg.textContent='Testing connection…';
+       try{
+        const res=await api('cloud/test','POST',{
+         source_id:src.id||'',base_url:baseIn.value.trim(),index_url:idxIn.value.trim(),
+         username:uIn.value.trim(),password:pIn.value,token:tIn.value
+        });
+        const dlPart=res.downloading_count?` and ${res.downloading_count} downloading (.pkg.part)`:'';
+        msg.className='success';msg.textContent=`Success! Found ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}).`;
+        notify(`${src.name||'Source'}: ${res.file_count} ready${dlPart}.`);
+       }catch(e){msg.className='error';msg.textContent=e.message;notify(e.message,true);}
+      })
+     );
+     card.append(acts,msg);
+    }
+    sourcesList.append(card);
+   });
+  };
+
+  const cloudTop=el('div',undefined,'storage-action-bar');
+  const cloudTopLeft=el('div',undefined,'row');
+  const cloudTopRight=el('div',undefined,'row');
+  cloudTopLeft.append(
+   button('+ Add Cloud Source',()=>{
+    const n=sources.length+1;
+    sources.unshift({
+     id:`cloud-${Date.now().toString(36).slice(-5)}-${n}`,
+     name:`Cloud Source ${n}`,provider:'feral',enabled:true,
+     base_url:'',index_url:'',category:'games',username:'',
+     password_set:false,token_set:false,api_key_set:false,proxy_downloads:false,
+     _pw:'',_tok:'',_ak:''
+    });
+    renderSources();
+    renderSubTabs();
    },'primary'),
-   button('Test Connection',async()=>{
-    statusMsg.className='muted';statusMsg.textContent='Testing connection to remote server…';
+   button('Save Cloud Sources',async()=>{
     try{
-     const res=await api('cloud/test','POST',{base_url:baseIn.value.trim(),index_url:idxIn.value.trim(),username:userIn.value.trim(),password:passIn.value,token:tokIn.value});
-     const dlPart=res.downloading_count?` and ${res.downloading_count} downloading (.pkg.part)`:'';
-     statusMsg.className='success';statusMsg.textContent=`Success! Found ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}).`;
-     notify(`Connected! ${res.file_count} ready${dlPart}.`);
-    }catch(e){statusMsg.className='error';statusMsg.textContent=e.message;notify(e.message,true)}
-   }),
-   button('Scan Cloud Now',async()=>{
-    statusMsg.className='muted';statusMsg.textContent='Scanning cloud packages…';
+     await saveCloudPayload();
+     notify('Cloud sources saved.');
+    }catch(e){notify(e.message,true);}
+   },'primary')
+  );
+  cloudTopRight.append(
+   button('Scan All Cloud Sources',async()=>{
+    cloudStatus.className='muted';cloudStatus.textContent='Scanning all enabled cloud sources…';
     try{
-     await api('cloud','PUT',payload());
+     await saveCloudPayload();
      const res=await api('cloud/scan','POST',{});
-     renderKPI(res);
+     cloudCfg=res;renderKPI(res);renderFiles(res);
      const dlPart=res.downloading_count?` + ${res.downloading_count} downloading (.pkg.part)`:'';
-     statusMsg.className='success';statusMsg.textContent=`Indexed ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}) at ${new Date(res.scanned_at).toLocaleString()}.`;
+     cloudStatus.className='success';
+     cloudStatus.textContent=`Indexed ${res.file_count} ready PKG(s)${dlPart} (${formatSize(res.total_bytes||0)}) at ${new Date(res.scanned_at).toLocaleString()}.`;
      notify(`Indexed ${res.file_count} ready${dlPart}!`);
-    }catch(e){statusMsg.className='error';statusMsg.textContent=e.message;notify(e.message,true)}
+    }catch(e){cloudStatus.className='error';cloudStatus.textContent=e.message;notify(e.message,true);}
    })
   );
-  conn.append(statusMsg,acts);
+  cloudTop.append(cloudTopLeft,cloudTopRight);
+
+  const cloudWrapPanel=el('div',undefined,'panel');
+  cloudWrapPanel.append(el('h2','Cloud Storage Providers'));
+  cloudWrapPanel.append(el('p','Connect one or more Feral Hosting / Nginx HTTP servers (and TorBox coming soon). PS4 downloads go straight from the remote server via HTTP 302 (0 MB NAS traffic).','muted'));
+  cloudWrapPanel.append(cloudTop,sourcesList,cloudStatus);
 
   const guide=el('div',undefined,'panel');guide.style.marginTop='16px';
-  const det=el('details');det.open=!cfg.base_url;
+  const det=el('details');det.open=!sources.some(s=>s.base_url);
   det.append(el('summary','Quick Feral Hosting SSH setup (2 commands — copy & paste)'));
-  det.append(el('pre',`# 1. Link your ruTorrent downloads folder into Nginx public_html:\nln -s ~/private/rtorrent/data ~/www/$(whoami)/public_html/games\n\n# 2. Enable directory listing ONLY for this folder (so Playarr can scan .pkg files):\nmkdir -p ~/.nginx/conf.d/000-default-server.d\nprintf 'location /games/ { autoindex on; }\\n' > ~/.nginx/conf.d/000-default-server.d/playarr.conf\n/usr/sbin/nginx -s reload -c ~/.nginx/nginx.conf\n\n# 3. Paste this URL above and click "Test Connection":\nhttps://YOUR_SERVER.feralhosting.com/YOUR_USERNAME/games/`));
+  det.append(el('pre',`# 1. Link your ruTorrent downloads folder into Nginx public_html:\nln -s ~/private/rtorrent/data ~/www/$(whoami)/public_html/games\n\n# 2. Enable directory listing ONLY for this folder (so Playarr can scan .pkg files):\nmkdir -p ~/.nginx/conf.d/000-default-server.d\nprintf 'location /games/ { autoindex on; }\\n' > ~/.nginx/conf.d/000-default-server.d/playarr.conf\n/usr/sbin/nginx -s reload -c ~/.nginx/nginx.conf -e ~/.nginx/error.log\n\n# 3. Paste this URL into a Feral Hosting card above and click "Test Connection":\nhttps://YOUR_SERVER.feralhosting.com/YOUR_USERNAME/games/`));
   guide.append(det);
 
-  content.append(kpi,panel,conn,filesWrap,guide);
+  renderKPI(cloudCfg);
+  renderSources();
+  renderFiles(cloudCfg);
+  cloudPane.append(kpi,cloudWrapPanel,filesWrap,guide);
+
+  internalPane.hidden=(activeSub!=='internal');
+  cloudPane.hidden=(activeSub!=='cloud');
+  renderSubTabs();
+  content.append(modePanel,tabBar,internalPane,cloudPane);
   return;
  }
 
@@ -2812,6 +3076,16 @@ async function admin(){
   actions.append(button('Scan now',async()=>{await api('scan','POST',{force:false});await refresh()},'primary'),button('Read all packages again',async()=>{await api('scan','POST',{force:true});await refresh()}),button('Stop scan',async()=>{await api('scan/cancel','POST',{});notify('Stopping the scan. Packages already in the library stay available.');await refresh()}));
   statusPanel.append(scan.box,stats,actions);content.append(statusPanel);
   if(tab==='tasks'){
+   const modeBanner=el('div',undefined,'tasks-mode-banner');
+   const modeText=el('span','Active Storage Mode: loading…');
+   const modeLink=el('a','Configure in Storage →');modeLink.href='/admin?tab=storage';
+   modeBanner.append(modeText,modeLink);
+   content.append(modeBanner);
+   api('cloud','GET',undefined,true).then(cd=>{
+    const lbl={both:'Both (Internal NAS + Cloud)',internal:'Internal Storage Only',cloud:'Cloud Storage Only'};
+    const act=(cd.sources||[]).filter(s=>s.enabled&&s.provider!=='torbox').length;
+    modeText.textContent=`Active Storage Mode: ${lbl[cd.storage_mode]||'Both'} (${act} active cloud source${act===1?'':'s'}) — all scan, artwork & HLS tasks follow this setting.`;
+   }).catch(()=>{});
    const tp=el('div',undefined,'panel');
    tp.append(el('h2','Scheduled Tasks'));
    const tbl=el('table',undefined,'sonarr-table tasks-table');

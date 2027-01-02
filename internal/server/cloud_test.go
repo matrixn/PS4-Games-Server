@@ -130,3 +130,119 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 		t.Fatalf("expected cloud games hidden when storage_mode=internal, got %s", fw2.Body.String())
 	}
 }
+
+func TestCloudMultiSourceAndTasksRespectStorageMode(t *testing.T) {
+	src1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><body>
+<a href="Alpha_CUSA11111_v01.00.pkg">Alpha_CUSA11111_v01.00.pkg</a> 01-Jan-2027 12:00 10G
+</body></html>`))
+	}))
+	defer src1.Close()
+
+	src2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><body>
+<a href="Beta_CUSA22222_v01.00.pkg">Beta_CUSA22222_v01.00.pkg</a> 01-Jan-2027 12:00 20G
+</body></html>`))
+	}))
+	defer src2.Close()
+
+	c := config.Defaults()
+	c.DataDir = t.TempDir()
+	c.PublicURL = "http://nas:3000"
+	c.Configured = true
+	c.Admin.Username = "admin"
+	c.Admin.Email = "admin@example.com"
+	hash, _ := config.Hash("admin-test-password-123")
+	c.Admin.Hash = hash
+
+	a, err := New(t.Context(), t.TempDir()+"/config.json", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	h := a.Handler(false)
+
+	cid, cans := testCaptcha(t, a)
+	cookie, csrf := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "admin", "password": "admin-test-password-123",
+		"captcha_id": cid, "captcha_answer": cans,
+	}, nil, ""))
+
+	// Save 2 active Feral/HTTP sources + 1 TorBox placeholder (api_key redacted)
+	putResp := request(t, h, "PUT", "/api/v1/cloud", map[string]any{
+		"storage_mode": "cloud",
+		"sources": []map[string]any{
+			{"id": "feral-a", "name": "Feral A", "provider": "feral", "enabled": true, "base_url": src1.URL + "/", "category": "games", "token": "tokA"},
+			{"id": "feral-b", "name": "Feral B", "provider": "feral", "enabled": true, "base_url": src2.URL + "/", "category": "games", "token": "tokB"},
+			{"id": "torbox-1", "name": "TorBox", "provider": "torbox", "enabled": true, "api_key": "tb_secret_key"},
+		},
+	}, cookie, csrf)
+	if putResp.Code != 200 {
+		t.Fatalf("PUT multi-source failed: %d %s", putResp.Code, putResp.Body.String())
+	}
+	if strings.Contains(putResp.Body.String(), "tokA") || strings.Contains(putResp.Body.String(), "tokB") || strings.Contains(putResp.Body.String(), "tb_secret_key") {
+		t.Fatalf("secrets leaked in PUT /api/v1/cloud response: %s", putResp.Body.String())
+	}
+
+	// Re-saving without secrets must preserve saved tokens & api_key
+	putResp2 := request(t, h, "PUT", "/api/v1/cloud", map[string]any{
+		"storage_mode": "cloud",
+		"sources": []map[string]any{
+			{"id": "feral-a", "name": "Feral A", "provider": "feral", "enabled": true, "base_url": src1.URL + "/", "category": "games"},
+			{"id": "feral-b", "name": "Feral B", "provider": "feral", "enabled": true, "base_url": src2.URL + "/", "category": "games"},
+			{"id": "torbox-1", "name": "TorBox", "provider": "torbox", "enabled": true},
+		},
+	}, cookie, csrf)
+	if putResp2.Code != 200 || !strings.Contains(putResp2.Body.String(), `"token_set":true`) || !strings.Contains(putResp2.Body.String(), `"api_key_set":true`) {
+		t.Fatalf("secret preservation failed: %d %s", putResp2.Code, putResp2.Body.String())
+	}
+
+	// Test per-source connection reusing saved token via source_id
+	tw := request(t, h, "POST", "/api/v1/cloud/test", map[string]any{
+		"source_id": "feral-b",
+	}, cookie, csrf)
+	if tw.Code != 200 || !strings.Contains(tw.Body.String(), `"file_count":1`) {
+		t.Fatalf("cloud/test by source_id failed: %d %s", tw.Code, tw.Body.String())
+	}
+
+	// Scan both active HTTP sources (TorBox placeholder skipped cleanly)
+	sw := request(t, h, "POST", "/api/v1/cloud/scan", map[string]any{}, cookie, csrf)
+	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"file_count":2`) {
+		t.Fatalf("multi-source cloud/scan failed: %d %s", sw.Code, sw.Body.String())
+	}
+
+	// Multi-source /cloud/pkg/<source_id>/... redirects to the exact matching source with its preserved token
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, httptest.NewRequest("GET", "/cloud/pkg/feral-b/Beta_CUSA22222_v01.00.pkg", nil))
+	if rw.Code != http.StatusFound || rw.Header().Get("Location") != src2.URL+"/Beta_CUSA22222_v01.00.pkg?token=tokB" {
+		t.Fatalf("feral-b redirect mismatch: %d %q", rw.Code, rw.Header().Get("Location"))
+	}
+
+	// Verify artwork task & collectLibraryVideoIDs honor storage_mode
+	a.mu.Lock()
+	cache := a.loadCloudCacheLocked()
+	cache.Files[0].IGDB = map[string]any{
+		"videos": []any{map[string]any{"video_id": "dQw4w9WgXcQ"}},
+	}
+	_ = a.saveCloudCacheLocked(cache)
+	a.mu.Unlock()
+
+	if ids := a.collectLibraryVideoIDs(a.Config()); len(ids) != 1 || ids[0] != "dQw4w9WgXcQ" {
+		t.Fatalf("expected cloud video ID in cloud mode, got %v", ids)
+	}
+	if checked, updated := a.cacheArtworkTask(t.Context(), a.Config(), true); checked != 0 || updated != 0 {
+		t.Fatalf("expected 0 remote HTTP covers, got %d/%d", checked, updated)
+	}
+	snap := a.taskSnapshot("cache-force")
+	if !strings.Contains(snap.Current, "cloud") || !strings.Contains(snap.Current, "2 catalog item") {
+		t.Fatalf("expected descriptive storage-mode artwork task status, got %q", snap.Current)
+	}
+	// Switching to internal removes cloud video IDs from collectLibraryVideoIDs
+	cfgInt := a.Config()
+	cfgInt.Cloud.StorageMode = "internal"
+	if ids := a.collectLibraryVideoIDs(cfgInt); len(ids) != 0 {
+		t.Fatalf("expected 0 video IDs in internal mode, got %v", ids)
+	}
+}

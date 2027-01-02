@@ -55,17 +55,32 @@ type UsersConfig struct {
 	GoogleClientSecret    string `json:"google_client_secret,omitempty"`
 	GoogleRedirectURL     string `json:"google_redirect_url,omitempty"`
 }
-type CloudConfig struct {
+type CloudSource struct {
+	ID             string `json:"id"`
+	Name           string `json:"name,omitempty"`
+	Provider       string `json:"provider"` // "feral" | "torbox" | "http_index"
 	Enabled        bool   `json:"enabled"`
-	Provider       string `json:"provider,omitempty"`        // "feral" | "http_index"
-	BaseURL        string `json:"base_url,omitempty"`        // e.g. https://server.feralhosting.com/user/games/
-	IndexURL       string `json:"index_url,omitempty"`       // optional JSON index URL; defaults to BaseURL
-	Category       string `json:"category,omitempty"`        // feed category name (default: "games")
-	Username       string `json:"username,omitempty"`        // optional Basic Auth username
-	Password       string `json:"password,omitempty"`        // optional Basic Auth password (redacted)
-	Token          string `json:"token,omitempty"`           // optional ?token=... secret for redirects/index (redacted)
-	StorageMode    string `json:"storage_mode,omitempty"`    // "both" (default) | "internal" | "cloud"
-	ProxyDownloads bool   `json:"proxy_downloads,omitempty"` // false = HTTP 302 direct from cloud (0 MB NAS traffic)
+	BaseURL        string `json:"base_url,omitempty"`
+	IndexURL       string `json:"index_url,omitempty"`
+	Category       string `json:"category,omitempty"`
+	Username       string `json:"username,omitempty"`
+	Password       string `json:"password,omitempty"`
+	Token          string `json:"token,omitempty"`
+	APIKey         string `json:"api_key,omitempty"`
+	ProxyDownloads bool   `json:"proxy_downloads,omitempty"`
+}
+type CloudConfig struct {
+	Enabled        bool          `json:"enabled"`
+	Provider       string        `json:"provider,omitempty"`        // legacy single source ("feral" | "http_index")
+	BaseURL        string        `json:"base_url,omitempty"`        // legacy single source URL
+	IndexURL       string        `json:"index_url,omitempty"`       // legacy optional JSON index URL
+	Category       string        `json:"category,omitempty"`        // legacy feed category name (default: "games")
+	Username       string        `json:"username,omitempty"`        // legacy optional Basic Auth username
+	Password       string        `json:"password,omitempty"`        // legacy optional Basic Auth password (redacted)
+	Token          string        `json:"token,omitempty"`           // legacy optional ?token=... secret (redacted)
+	StorageMode    string        `json:"storage_mode,omitempty"`    // "both" (default) | "internal" | "cloud"
+	ProxyDownloads bool          `json:"proxy_downloads,omitempty"` // legacy false = HTTP 302 direct from cloud
+	Sources        []CloudSource `json:"sources,omitempty"`
 }
 type Config struct {
 	Version        int         `json:"version"`
@@ -325,6 +340,14 @@ func (c Config) Validate() error {
 			return errors.New("cloud base_url must be a valid HTTP or HTTPS URL")
 		}
 	}
+	for _, src := range c.Cloud.Sources {
+		if src.Enabled && strings.TrimSpace(src.BaseURL) != "" && src.Provider != "torbox" {
+			cu, e := url.Parse(strings.TrimSpace(src.BaseURL))
+			if e != nil || cu.Host == "" || (cu.Scheme != "http" && cu.Scheme != "https") {
+				return fmt.Errorf("cloud source %q base_url must be a valid HTTP or HTTPS URL", src.ID)
+			}
+		}
+	}
 	if c.Configured && (c.Admin.Username == "" || !ValidHash(c.Admin.Hash) || c.PublicURL == "") {
 		return errors.New("configured server requires credentials and public URL")
 	}
@@ -368,6 +391,16 @@ func (c Config) Redacted() Config {
 	c.Users.GoogleClientSecret = ""
 	c.Cloud.Password = ""
 	c.Cloud.Token = ""
+	if len(c.Cloud.Sources) > 0 {
+		copied := make([]CloudSource, len(c.Cloud.Sources))
+		copy(copied, c.Cloud.Sources)
+		for i := range copied {
+			copied[i].Password = ""
+			copied[i].Token = ""
+			copied[i].APIKey = ""
+		}
+		c.Cloud.Sources = copied
+	}
 	return c
 }
 func (c Config) Downloads() string {
