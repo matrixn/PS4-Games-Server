@@ -581,7 +581,7 @@ func (a *App) clientReleaseDownload(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(p)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(name, `"`, "")))
-	ad, finish := a.startActiveDownload(r, name, "PGIN00001", "client_pkg", st.Tag, sz)
+	ad, finish := a.startActiveDownload(r, name, "PLYR00001", "client_pkg", st.Tag, sz)
 	defer finish()
 	outW := w
 	if ad != nil {

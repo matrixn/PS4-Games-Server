@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.84
+
+- Finish unifying the **Obsidian Slate + Dacian Gold (`#d4a857`) + Electric Cyan (`#38bdf8`)** palette across all remaining Web UI elements (`internal/server/ui/style.css`), HTML email templates (`internal/server/email_templates.go`), and the PS4 HLS video player (`internal/server/server.go`).
+- Update client download tracking Title ID to **`PLYR00001`** (`internal/server/client_release.go`) and update release links in `README.md` to `matrixn/PS4-Games-Server`.
+
 ## 0.2.83
 
 - Updated official **`playarr-icon.png`** to the new **Sarmizegetusa Draco Hybrid** logo and harmonized the Web UI palette (`internal/server/ui/style.css`) with the unified **Obsidian Slate + Dacian Gold (`#d4a857`) + Electric Cyan (`#38bdf8`)** design system (replacing the rainbow icon ring with a gold + cyan electric pulse).

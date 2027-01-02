@@ -3200,17 +3200,17 @@ func (a *App) watchPage(w http.ResponseWriter, r *http.Request) {
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100%%; height: 100%%; background: #05080f; color: #e8edf5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
   .wrap { display: flex; flex-direction: column; width: 100%%; height: 100%%; }
-  .bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; background: linear-gradient(90deg, #003791 0%%, #0070D1 100%%); flex-shrink: 0; }
+  .bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; background: linear-gradient(90deg, #0a1422 0%%, #163d63 100%%); border-bottom: 1px solid #d4a857; flex-shrink: 0; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
   .qbadge { background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.35); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
   .hint { font-size: 13px; color: rgba(255,255,255,0.88); }
   .stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; min-height: 0; }
   video { width: 100%%; height: 100%%; object-fit: contain; background: #000; outline: none; }
-  .status { position: absolute; left: 50%%; top: 50%%; transform: translate(-50%%, -50%%); padding: 14px 24px; border-radius: 10px; background: rgba(13,20,34,0.94); border: 1px solid #0070D1; font-size: 16px; display: none; text-align: center; max-width: 85%%; }
+  .status { position: absolute; left: 50%%; top: 50%%; transform: translate(-50%%, -50%%); padding: 14px 24px; border-radius: 10px; background: rgba(10,17,28,0.95); border: 1px solid #38bdf8; font-size: 16px; display: none; text-align: center; max-width: 85%%; }
   .status.show { display: block; }
   .controls { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px; background: #0d1320; border-top: 1px solid #243044; flex-shrink: 0; flex-wrap: wrap; }
   .btn { background: #1a2438; color: #fff; border: 1px solid #30425f; border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }
-  .btn:hover, .btn:focus { background: #0070D1; border-color: #38a0ff; outline: none; }
+  .btn:hover, .btn:focus { background: #163d63; border-color: #d4a857; outline: none; }
 </style>
 </head>
 <body>

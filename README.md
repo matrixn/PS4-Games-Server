@@ -55,7 +55,7 @@ You supply the package files and a PS4 capable of running PS4 Games Installer. K
 
 ## Start on a PC
 
-1. [Download a release](https://github.com/e1z0/PS4-Games-Server/releases) for your computer and unpack it. Most Intel/AMD PCs use **amd64**; Apple Silicon and ARM machines use **arm64**.
+1. [Download a release](https://github.com/matrixn/PS4-Games-Server/releases) for your computer and unpack it. Most Intel/AMD PCs use **amd64**; Apple Silicon and ARM machines use **arm64**.
 2. **Windows:** double-click `ps4-server.exe`. **Linux/macOS:** open a terminal in the unpacked folder and run `./ps4-server`.
 3. Open the complete **Setup** link printed in the window, including `#token=...`. Follow the short setup steps below.
 

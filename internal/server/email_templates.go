@@ -44,7 +44,7 @@ func emailShell(title, subtitle, bodyHTML string) string {
   <tr><td align="center">
     <table role="presentation" width="620" cellpadding="0" cellspacing="0" border="0" style="max-width:620px;width:100%%;background:#111a2b;border:1px solid #24334d;border-radius:14px;overflow:hidden;">
       <tr>
-        <td style="background:linear-gradient(90deg,#003791 0%%,#0070D1 100%%);padding:20px 26px;">
+        <td style="background:linear-gradient(90deg,#0a1422 0%%,#163d63 100%%);border-bottom:2px solid #d4a857;padding:20px 26px;">
           <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td style="font-size:22px;font-weight:800;color:#ffffff;letter-spacing:-0.02em;">Playarr</td>
@@ -151,7 +151,7 @@ func verticalChartHTML(series []dayBucket) string {
   <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
     <tr><td colspan="2" align="center" style="font-size:10px;color:#94a3b8;padding-bottom:4px;">%d</td></tr>
     <tr>
-      <td width="14" valign="bottom"><div style="width:14px;height:%dpx;background:linear-gradient(180deg,#38bdf8,#0070D1);border-radius:4px 4px 0 0;font-size:1px;">&nbsp;</div></td>
+      <td width="14" valign="bottom"><div style="width:14px;height:%dpx;background:linear-gradient(180deg,#38bdf8,#d4a857);border-radius:4px 4px 0 0;font-size:1px;">&nbsp;</div></td>
       %s
     </tr>
     <tr><td colspan="2" align="center" style="font-size:10px;color:#cbd5e1;padding-top:6px;font-weight:600;">%s</td></tr>
@@ -179,7 +179,7 @@ func renderActivationEmail(name, email, code, confirmURL, manualURL string, days
     <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;">Activation Code</div>
     <div style="font-size:28px;font-weight:800;letter-spacing:0.18em;color:#7ae5e0;font-family:ui-monospace,Menlo,monospace;">%s</div>
     <div style="padding-top:16px;">
-      <a href="%s" style="display:inline-block;padding:11px 24px;background:linear-gradient(90deg,#0070D1,#0ea5e9);color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;border-radius:8px;">Confirm Code &amp; Activate</a>
+      <a href="%s" style="display:inline-block;padding:11px 24px;background:linear-gradient(90deg,#d4a857,#e5be70);color:#070c14;font-weight:700;font-size:14px;text-decoration:none;border-radius:8px;">Confirm Code &amp; Activate</a>
     </div>
   </td></tr>
 </table>
@@ -281,7 +281,7 @@ func renderDigestEmail(weekly bool, st emailStats) (subject, textBody, htmlBody 
 	}
 	body.WriteString(`<div style="font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em;margin:4px 0 8px;">Library &amp; Activity</div>`)
 	body.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0c1424;border:1px solid #1e2e4a;border-radius:10px;padding:12px 14px;margin:0 0 18px;">`)
-	body.WriteString(horizontalBarHTML("Base Games", st.TotalGames, libMax, "#0070D1"))
+	body.WriteString(horizontalBarHTML("Base Games", st.TotalGames, libMax, "#d4a857"))
 	body.WriteString(horizontalBarHTML("Updates", st.TotalUpdates, libMax, "#38bdf8"))
 	body.WriteString(horizontalBarHTML("DLC Add-ons", st.TotalDLC, libMax, "#a78bfa"))
 	body.WriteString(horizontalBarHTML("Video Requests", st.VideoRequests, maxInt(st.VideoRequests, libMax), "#2dd4bf"))
