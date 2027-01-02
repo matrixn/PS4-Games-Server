@@ -1174,7 +1174,7 @@ async function login(){
  const card=el('div',undefined,'auth-card');
  const brandHead=el('div',undefined,'auth-brand');
  const iconWrap=el('span',undefined,'brand-icon auth-icon');
- const iconImg=el('img');iconImg.src='/playarr-icon.png';iconImg.width=48;iconImg.height=48;iconImg.alt='Playarr';
+ const iconImg=el('img');iconImg.src='/playarr-icon.png';iconImg.width=120;iconImg.height=120;iconImg.alt='Playarr';
  iconWrap.append(iconImg);
  brandHead.append(iconWrap,el('h1','Playarr','auth-title'),el('p','Your PS4 Game Library & Cloud Saves','auth-subtitle'));
  card.append(brandHead);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.86
+
+- Replaced `internal/server/ui/playarr-icon.png` with a clean-cropped **transparent RGBA** version of the Sarmizegetusa Draco Hybrid logo (outer dark background & concentric rings removed, emblem enlarged to ~96% fill).
+- Enlarged logo display without the clipping square frame in header (`.brand-icon`: `48×48` transparent with soft cyan/shadow drop-shadow) and login card (`.auth-icon`: `128×128`).
+
 ## 0.2.85
 
 - Fix `SOURCE_MAP.md` alphabetical ordering for `internal/server/torbox.go` so `go run ./tools/source-map.go -check` passes in CI.
