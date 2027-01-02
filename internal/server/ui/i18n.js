@@ -218,6 +218,8 @@
     'Save Folders': { ro: 'Salvează Foldere', es: 'Guardar Carpetas', fr: 'Enregistrer Dossiers', de: 'Ordner speichern', it: 'Salva Cartelle' },
     'Save Cloud Sources': { ro: 'Salvează Sursele Cloud', es: 'Guardar Fuentes Cloud', fr: 'Enregistrer Sources Cloud', de: 'Cloud-Quellen speichern', it: 'Salva Fonti Cloud' },
     'Scan All Cloud Sources': { ro: 'Scanează Toate Sursele Cloud', es: 'Escanear Todas las Fuentes', fr: 'Analyser Toutes les Sources', de: 'Alle Cloud-Quellen scannen', it: 'Scansiona Tutte le Fonti' },
+    'Install Notes': { ro: 'Note de Instalare', es: 'Notas de Instalación', fr: 'Notes d’Installation', de: 'Installationshinweise', it: 'Note di Installazione' },
+    'Save Install Notes': { ro: 'Salvează Notele', es: 'Guardar Notas', fr: 'Enregistrer Notes', de: 'Hinweise speichern', it: 'Salva Note' },
     'Scanning Settings': { ro: 'Setări Scanare', es: 'Ajustes de Escaneo', fr: 'Paramètres d’Analyse', de: 'Scan-Einstellungen', it: 'Impostazioni Scansione' },
     'Metadata & IGDB': { ro: 'Metadate & IGDB', es: 'Metadatos e IGDB', fr: 'Métadonnées & IGDB', de: 'Metadaten & IGDB', it: 'Metadati e IGDB' },
     'General & UI Settings': { ro: 'Setări Generale & Interfață', es: 'Ajustes Generales e Interfaz', fr: 'Paramètres Généraux & Interface', de: 'Allgemeine Einstellungen', it: 'Impostazioni Generali e UI' },

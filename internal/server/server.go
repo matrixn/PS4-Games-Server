@@ -1309,6 +1309,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case "metadata/overrides":
 		a.overrides(w, r)
 		return
+	case "games/notes":
+		a.gameNotes(w, r)
+		return
 	case "pkg/inspect":
 		a.pkgInspect(w, r)
 		return
@@ -1935,6 +1938,84 @@ func (a *App) overrides(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]string{"status": "saved; run a scan to apply"})
 }
 
+func (a *App) gameNotes(w http.ResponseWriter, r *http.Request) {
+	dir := a.Config().DataDir
+	if r.Method == "GET" {
+		m, _ := metadata.LoadOverrides(dir)
+		id := strings.TrimSpace(r.URL.Query().Get("title_id"))
+		if id != "" {
+			if !config.SafeName.MatchString(id) {
+				fail(w, 400, "invalid title ID")
+				return
+			}
+			note := ""
+			if m != nil && m[id] != nil {
+				if raw, ok := m[id]["install_notes"].(string); ok {
+					note = raw
+				}
+			}
+			jsonOut(w, 200, map[string]string{"title_id": id, "install_notes": note})
+			return
+		}
+		out := map[string]string{}
+		for k, obj := range m {
+			if raw, ok := obj["install_notes"].(string); ok && strings.TrimSpace(raw) != "" {
+				out[k] = raw
+			}
+		}
+		jsonOut(w, 200, out)
+		return
+	}
+	if r.Method != "PUT" {
+		fail(w, 405, "GET or PUT required")
+		return
+	}
+	var b struct {
+		TitleID      string `json:"title_id"`
+		InstallNotes string `json:"install_notes"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	id := strings.TrimSpace(b.TitleID)
+	if !config.SafeName.MatchString(id) {
+		fail(w, 400, "invalid title ID")
+		return
+	}
+	notes := strings.ReplaceAll(b.InstallNotes, "\r\n", "\n")
+	notes = strings.TrimSpace(notes)
+	if len(notes) > 16384 {
+		fail(w, 400, "install notes exceed 16 KB limit")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m, err := metadata.LoadOverrides(dir)
+	if err != nil || m == nil {
+		m = map[string]metadata.Object{}
+	}
+	cur := m[id]
+	if cur == nil {
+		cur = metadata.Object{}
+	}
+	if notes == "" {
+		delete(cur, "install_notes")
+		if len(cur) == 0 {
+			delete(m, id)
+		} else {
+			m[id] = cur
+		}
+	} else {
+		cur["install_notes"] = notes
+		m[id] = cur
+	}
+	if err := storage.JSON(filepath.Join(dir, "metadata-overrides.json"), m); err != nil {
+		fail(w, 500, "failed to save install notes")
+		return
+	}
+	jsonOut(w, 200, map[string]string{"status": "saved", "title_id": id, "install_notes": notes})
+}
+
 func (a *App) pkgInspect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		fail(w, 405, "POST required")
@@ -2039,7 +2120,7 @@ func (a *App) metadataChoice(w http.ResponseWriter, r *http.Request) {
 	allowed := map[string]bool{
 		"name": true, "title": true, "release_date": true, "languages": true,
 		"version": true, "min_fw": true, "region": true, "parental_level": true,
-		"sdk_version": true, "build_date": true, "changelog": true,
+		"sdk_version": true, "build_date": true, "changelog": true, "install_notes": true,
 	}
 	dir := a.Config().DataDir
 	m, err := metadata.LoadOverrides(dir)

@@ -245,4 +245,29 @@ func TestCloudMultiSourceAndTasksRespectStorageMode(t *testing.T) {
 	if ids := a.collectLibraryVideoIDs(cfgInt); len(ids) != 0 {
 		t.Fatalf("expected 0 video IDs in internal mode, got %v", ids)
 	}
+
+	// Per-game Install Notes: save, verify live in /feeds/games without rescan, preserve overrides, then clear
+	nw := request(t, h, "PUT", "/api/v1/games/notes", map[string]any{
+		"title_id":      "CUSA11111",
+		"install_notes": "1. Install Base Game\r\n2. Install Update + Backport 9.00",
+	}, cookie, csrf)
+	if nw.Code != 200 || !strings.Contains(nw.Body.String(), `"install_notes":"1. Install Base Game\n2. Install Update + Backport 9.00"`) {
+		t.Fatalf("PUT games/notes failed: %d %s", nw.Code, nw.Body.String())
+	}
+	fwNotes := request(t, h, "GET", "/feeds/games", nil, nil, "")
+	if fwNotes.Code != 200 || !strings.Contains(fwNotes.Body.String(), `"install_notes":"1. Install Base Game\n2. Install Update + Backport 9.00"`) {
+		t.Fatalf("expected install_notes live in /feeds/games: %d %s", fwNotes.Code, fwNotes.Body.String())
+	}
+	// Clear notes
+	cw := request(t, h, "PUT", "/api/v1/games/notes", map[string]any{
+		"title_id":      "CUSA11111",
+		"install_notes": "",
+	}, cookie, csrf)
+	if cw.Code != 200 {
+		t.Fatalf("clear games/notes failed: %d %s", cw.Code, cw.Body.String())
+	}
+	fwCleared := request(t, h, "GET", "/feeds/games", nil, nil, "")
+	if strings.Contains(fwCleared.Body.String(), "install_notes") {
+		t.Fatalf("expected install_notes removed after clearing: %s", fwCleared.Body.String())
+	}
 }

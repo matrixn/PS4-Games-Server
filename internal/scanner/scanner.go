@@ -38,6 +38,7 @@ type Record struct {
 	CoverURL        *string        `json:"cover_url"`
 	FileInfo        *ps4.FileMeta  `json:"file_info,omitempty"`
 	PkgMeta         *ps4.PkgMeta   `json:"pkg_meta,omitempty"`
+	InstallNotes    string         `json:"install_notes,omitempty"`
 	IGDB            map[string]any `json:"igdb,omitempty"`
 }
 type Cached struct {
@@ -601,7 +602,22 @@ func RecordFor(c config.Config, v Cached, meta map[string]map[string]any) Record
 		copyMeta := v.Package.Meta
 		pm = &copyMeta
 	}
-	return Record{ps4.Region(v.Package.ContentID), ptr(v.Package.TitleID), ptr(v.Package.ContentID), pkgType, ptr(v.Package.Category), v.Package.Title, v.Package.Version, v.Release, strconv.FormatInt(v.Size, 10), false, false, v.Package.Firmware, &cover, &fi, pm, meta[v.Package.TitleID]}
+	return Record{
+		Region:          ps4.Region(v.Package.ContentID),
+		TitleID:         ptr(v.Package.TitleID),
+		ContentID:       ptr(v.Package.ContentID),
+		Type:            pkgType,
+		PackageCategory: ptr(v.Package.Category),
+		Name:            v.Package.Title,
+		Version:         v.Package.Version,
+		Release:         v.Release,
+		Size:            strconv.FormatInt(v.Size, 10),
+		Firmware:        v.Package.Firmware,
+		CoverURL:        &cover,
+		FileInfo:        &fi,
+		PkgMeta:         pm,
+		IGDB:            meta[v.Package.TitleID],
+	}
 }
 func Catalogs(c config.Config, entries []Cached, meta map[string]map[string]any) map[string]Catalog {
 	out := map[string]Catalog{}

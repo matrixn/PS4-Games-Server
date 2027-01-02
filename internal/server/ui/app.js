@@ -579,6 +579,48 @@ function showDetails(game,allPackages=[],targetContainer=null,onBack=null,onFilt
   body.append(ov);
  }
 
+ // Install Notes (synced immediately as a dedicated tab in the PS4 client app)
+ const canEditNotes=Boolean(window._playarrIsAdmin&&game.title_id);
+ const existingNotes=(game.install_notes||'').trim();
+ if(canEditNotes||existingNotes){
+  const nc=el('section',undefined,'install-notes-card');
+  const nh=el('div',undefined,'install-notes-head');
+  const nt=el('div',undefined,'section-kicker');nt.style.margin='0';nt.textContent=t('details.install_notes','Install Notes');
+  const nb=el('span','PS4 Tab: Install Notes','info-chip blue');nb.style.fontSize='11px';
+  nh.append(nt,nb);nc.append(nh);
+  if(canEditNotes){
+   const hint=el('p','Add custom installation steps, backport info, DLC order, or warnings. Appears immediately in the PS4 client under the "INSTALL NOTES" tab.','muted');
+   hint.style.margin='6px 0 8px';hint.style.fontSize='12.5px';
+   const ta=document.createElement('textarea');
+   ta.className='install-notes-input';
+   ta.rows=4;
+   ta.maxLength=16000;
+   ta.placeholder='Example:\n1. Install Base Game first.\n2. Install Update v1.35 + Backport 5.05/6.72/9.00.\n3. Restart PS4 if trophies fail to load.';
+   ta.value=existingNotes;
+   const nRow=el('div',undefined,'row');nRow.style.gap='8px';nRow.style.marginTop='8px';
+   nRow.append(
+    button('Save Install Notes',async()=>{
+     const res=await api('games/notes','PUT',{title_id:game.title_id,install_notes:ta.value});
+     game.install_notes=res.install_notes||'';
+     ta.value=game.install_notes;
+     notify('Install notes saved and published to PS4 client.');
+    },'primary'),
+    button('Clear',async()=>{
+     if(!ta.value.trim()&&!game.install_notes)return;
+     const res=await api('games/notes','PUT',{title_id:game.title_id,install_notes:''});
+     game.install_notes='';
+     ta.value='';
+     notify('Install notes cleared.');
+    })
+   );
+   nc.append(hint,ta,nRow);
+  }else{
+   const pre=el('div',existingNotes,'install-notes-view');
+   nc.append(pre);
+  }
+  body.append(nc);
+ }
+
  // Clickable Taxonomy Cards (Developers, Publishers, Genres, Game Modes)
  const taxGrid=el('section',undefined,'taxonomy-grid');
  const makeTaxCard=(title,filterKey,rawList)=>{
@@ -1538,6 +1580,7 @@ function applyRoleChrome(session){
  scheduleSessionExpiry(session);
  renderVerificationBanner(session);
  const isAdmin=!session?.user||session.user.role==='admin'||!session.user.id;
+ window._playarrIsAdmin=isAdmin;
  for(const nav of ['tags','videos','feeds','storage','folders','cloud','scanning','metadata','general','status','tasks','audit','clients','analytics','downloads','logs','users','settings-gear']){
   const a=document.querySelector(`[data-nav="${nav}"]`);
   if(a)a.hidden=!isAdmin;

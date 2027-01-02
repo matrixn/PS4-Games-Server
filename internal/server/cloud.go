@@ -687,7 +687,53 @@ func (a *App) effectiveCatalogs(c config.Config) map[string]scanner.Catalog {
 			out[k] = dst
 		}
 	}
+	a.applyInstallNotes(c, out)
 	return out
+}
+
+func (a *App) applyInstallNotes(c config.Config, cats map[string]scanner.Catalog) {
+	if len(cats) == 0 || c.DataDir == "" {
+		return
+	}
+	ovPath := filepath.Join(c.DataDir, "metadata-overrides.json")
+	b, err := os.ReadFile(ovPath)
+	if err != nil {
+		return
+	}
+	var m map[string]map[string]any
+	if json.Unmarshal(b, &m) != nil || len(m) == 0 {
+		return
+	}
+	notes := make(map[string]string)
+	for id, obj := range m {
+		if obj == nil {
+			continue
+		}
+		if raw, ok := obj["install_notes"].(string); ok {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				notes[id] = trimmed
+			}
+		}
+	}
+	if len(notes) == 0 {
+		return
+	}
+	for catName, cat := range cats {
+		changed := false
+		for u, rec := range cat.Data {
+			if rec.TitleID == nil || *rec.TitleID == "" {
+				continue
+			}
+			if note, ok := notes[*rec.TitleID]; ok && rec.InstallNotes != note {
+				rec.InstallNotes = note
+				cat.Data[u] = rec
+				changed = true
+			}
+		}
+		if changed {
+			cats[catName] = cat
+		}
+	}
 }
 
 // serveCloudPKG handles /cloud/pkg/[<source_id>/]<relpath> with HTTP 302 direct redirect (default) or NAS proxy.

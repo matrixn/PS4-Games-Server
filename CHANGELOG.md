@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.81
+
+- Add per-game **`Install Notes`** (`install_notes`) synced live to PS4 client catalogs:
+  - Added `InstallNotes` (`json:"install_notes,omitempty"`) to `scanner.Record` (`internal/scanner/scanner.go`).
+  - Added **`GET/PUT /api/v1/games/notes`** (admin-only, CSRF-protected) saving `install_notes` inside `metadata-overrides.json` (preserving any existing overrides, 16 KB limit) and added `"install_notes"` to `POST /api/v1/metadata/choice`.
+  - Applied `install_notes` live in `effectiveCatalogs()` (`internal/server/cloud.go`) across **both internal and cloud games** so edits appear immediately in `/feeds/*` and `/api/v1/games` with zero rescan needed.
+  - Added an inline **`Install Notes`** card/editor on the game detail page in the Web UI (`internal/server/ui/app.js`, `style.css`, `i18n.js`), visible as a dedicated **`INSTALL NOTES`** tab in the PS4 client app.
+
 ## 0.2.80
 
 - Unify **Folders** and **Cloud Storage** into a single **`Storage`** page (`/admin?tab=storage`, with legacy `/admin?tab=folders` and `/admin?tab=cloud` redirected cleanly to the matching sub-tab):

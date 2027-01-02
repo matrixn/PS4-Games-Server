@@ -1365,3 +1365,41 @@ dialog.guide-lightbox img { display: block; width: 100%; height: auto; }
 @media (max-width: 900px) {
   .storage-mode-grid { grid-template-columns: 1fr; }
 }
+
+/* Per-game Install Notes card */
+.install-notes-card {
+  margin: 14px 0 18px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-left: 3px solid #38bdf8;
+}
+.install-notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.install-notes-input {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #0d1320;
+  color: var(--ink);
+  font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+}
+.install-notes-input:focus {
+  outline: none;
+  border-color: #38bdf8;
+}
+.install-notes-view {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  color: var(--ink);
+}
