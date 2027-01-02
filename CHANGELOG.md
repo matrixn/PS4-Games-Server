@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.79
+
+- Make `[RUS]`-only package filtering configurable via **`scan.ignore_rus_only`** (default `false` for clean open-source defaults) in **Settings → Scanning** (`internal/config/config.go`, `internal/scanner/scanner.go`, `internal/server/cloud.go`, `internal/server/ui/app.js`), with a clear explanation noting that `[Eng]`, `[MULTI]`, and `[MULTI+RUS]` releases remain indexed and receive an `RU variant` chip when a matching ignored `[RUS]` copy exists.
+
 ## 0.2.78
 
 - Ignore Russian-only bracketed releases (`[RUS]` / `[Rus]`, case-insensitive) in both **internal NAS scanning** (`internal/scanner/scanner.go`) and **Cloud Storage scanning** (`internal/server/cloud.go`) via shared `ps4.ShouldIgnoreFilename()` (`internal/ps4/filename.go`), while keeping `[Eng]`, `[MULTI]`, and `[MULTI+RUS]` packages indexed normally and tagging matching non-Russian siblings with **`has_rus_variant`** / **`RU variant`** header chip when an ignored `[RUS]` copy exists on disk/cloud.

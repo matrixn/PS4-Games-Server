@@ -238,6 +238,9 @@ func (e *Engine) run(ctx context.Context, c config.Config, force bool) (result e
 		e.Log("scan finished")
 	}()
 	e.Log("scan started")
+	e.mu.Lock()
+	e.rusVariantKeys = map[string]bool{}
+	e.mu.Unlock()
 	old := e.Snapshot()
 	e.mu.RLock()
 	old = append(old, e.retired...)
@@ -282,11 +285,8 @@ func (e *Engine) run(ctx context.Context, c config.Config, force bool) (result e
 					return nil
 				}
 				if strings.EqualFold(filepath.Ext(p), ".pkg") {
-					if ps4.ShouldIgnoreFilename(p) {
+					if c.Scan.IgnoreRusOnly && ps4.ShouldIgnoreFilename(p) {
 						e.mu.Lock()
-						if e.rusVariantKeys == nil {
-							e.rusVariantKeys = map[string]bool{}
-						}
 						e.rusVariantKeys[ps4.VariantMatchKey(p)] = true
 						e.mu.Unlock()
 						return nil

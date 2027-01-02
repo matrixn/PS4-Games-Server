@@ -1752,7 +1752,8 @@ function credentials(parent,c,required=false){
 }
 function scanFields(parent,c){
  const start=field(parent,'Scan when the server starts',c.scan.startup,'checkbox','Recommended. Finds new packages after a restart.'),interval=field(parent,'Check for new packages every',c.scan.interval_minutes,'number','Minutes. Use 15 for automatic checks, or 0 to scan manually.');interval.min='0';interval.step='1';
- return()=>({startup:start.checked,interval_minutes:Number(interval.value)});
+ const ignoreRus=field(parent,'Ignore [RUS]-only packages during scanning',Boolean(c.scan.ignore_rus_only),'checkbox','When enabled, both internal NAS and Cloud Storage scans skip Russian-only bracketed filenames such as Game_[Rus].pkg or Game_[RUS].pkg (useful when keeping them solely for torrent seeding). Multi-language releases like [Eng], [MULTI], and [MULTI+RUS] remain indexed and are marked with an "RU variant" badge when a matching [RUS] file exists.');
+ return()=>({startup:start.checked,interval_minutes:Number(interval.value),ignore_rus_only:ignoreRus.checked});
 }
 function igdbFields(parent,c){
  parent.append(el('p','IGDB adds descriptions, genres and screenshots. It is optional: your packages and downloads work without it.','muted'));

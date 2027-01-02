@@ -45,6 +45,7 @@ func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
 	c.Admin.Email = "admin@example.com"
 	hash, _ := config.Hash("admin-test-password-123")
 	c.Admin.Hash = hash
+	c.Scan.IgnoreRusOnly = true
 
 	a, err := New(t.Context(), t.TempDir()+"/config.json", c)
 	if err != nil {

@@ -56,8 +56,8 @@ type CloudFileEntry struct {
 	IGDB          map[string]any `json:"igdb,omitempty"`
 }
 
-func classifyCloudFilename(raw string) (matched bool, downloading bool, cleanPkgName string) {
-	if ps4.ShouldIgnoreFilename(raw) {
+func classifyCloudFilename(raw string, ignoreRus bool) (matched bool, downloading bool, cleanPkgName string) {
+	if ignoreRus && ps4.ShouldIgnoreFilename(raw) {
 		return false, false, raw
 	}
 	low := strings.ToLower(raw)
@@ -172,7 +172,7 @@ func parseAutoindexSizes(htmlBody string) map[string]int64 {
 }
 
 func parseCloudPackageMeta(relPath, cat string, sizeBytes int64) CloudFileEntry {
-	_, downloading, cleanRel := classifyCloudFilename(relPath)
+	_, downloading, cleanRel := classifyCloudFilename(relPath, false)
 	base := path.Base(cleanRel)
 	clean := strings.TrimSuffix(base, filepath.Ext(base))
 	pkgType := "game"
@@ -248,7 +248,7 @@ func cloudHTTPGet(ctx context.Context, client *http.Client, targetURL, user, pas
 	return string(body), resp.Header.Get("Content-Type"), resp.StatusCode, err
 }
 
-func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEntry, int64, error) {
+func scanCloudSource(ctx context.Context, cc config.CloudConfig, ignoreRus bool) ([]CloudFileEntry, int64, error) {
 	baseURL := strings.TrimSpace(cc.BaseURL)
 	if baseURL == "" {
 		return nil, 0, fmt.Errorf("cloud base_url is empty")
@@ -295,7 +295,7 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 				if rel == "" {
 					rel = strings.TrimLeft(strings.TrimSpace(it.Name), "/")
 				}
-				if matched, _, _ := classifyCloudFilename(rel); !matched || strings.Contains(rel, "..") {
+				if matched, _, _ := classifyCloudFilename(rel, ignoreRus); !matched || strings.Contains(rel, "..") {
 					continue
 				}
 				ent := parseCloudPackageMeta(rel, cat, it.Size)
@@ -364,8 +364,8 @@ func scanCloudSource(ctx context.Context, cc config.CloudConfig) ([]CloudFileEnt
 				}
 				continue
 			}
-			if matched, _, _ := classifyCloudFilename(unesc); !matched {
-				if ps4.ShouldIgnoreFilename(unesc) {
+			if matched, _, _ := classifyCloudFilename(unesc, ignoreRus); !matched {
+				if ignoreRus && ps4.ShouldIgnoreFilename(unesc) {
 					ignoredRusKeys[ps4.VariantMatchKey(unesc)] = true
 				}
 				continue
@@ -698,7 +698,7 @@ func (a *App) cloudTestAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), cloudScanTimeout)
 	defer cancel()
-	files, total, err := scanCloudSource(ctx, cc)
+	files, total, err := scanCloudSource(ctx, cc, c.Scan.IgnoreRusOnly)
 	if err != nil {
 		fail(w, 502, "Connection failed: "+err.Error())
 		return
@@ -733,7 +733,7 @@ func (a *App) cloudScanAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
-	files, total, err := scanCloudSource(ctx, c.Cloud)
+	files, total, err := scanCloudSource(ctx, c.Cloud, c.Scan.IgnoreRusOnly)
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	a.mu.Lock()
 	cache := a.loadCloudCacheLocked()

@@ -37,6 +37,7 @@ type Admin struct {
 type Scan struct {
 	Startup         bool `json:"startup"`
 	IntervalMinutes int  `json:"interval_minutes"`
+	IgnoreRusOnly   bool `json:"ignore_rus_only,omitempty"`
 }
 type IGDB struct {
 	ClientID     string `json:"client_id"`
