@@ -415,11 +415,9 @@ func (a *App) cacheArtworkTask(ctx context.Context, c config.Config, force bool)
 				rawCover = *rec.CoverURL
 			}
 			// Prefer remote IGDB artwork when rec.CoverURL is empty or already local during force replace.
-			if rec.IGDB != nil {
-				if igCov, ok := rec.IGDB["cover_url"].(string); ok && strings.HasPrefix(igCov, "http") {
-					if rawCover == "" || (force && strings.Contains(rawCover, "/covers/")) {
-						rawCover = igCov
-					}
+			if igCov := igdbCoverURL(rec.IGDB); strings.HasPrefix(igCov, "http") {
+				if rawCover == "" || (force && strings.Contains(rawCover, "/covers/")) {
+					rawCover = igCov
 				}
 			}
 			if rawCover == "" || rec.TitleID == nil || *rec.TitleID == "" {

@@ -2,12 +2,19 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"ps4server/internal/config"
+	"ps4server/internal/metadata"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCloudFeralAutoindexRedirectAndStorageMode(t *testing.T) {
@@ -362,5 +369,115 @@ func TestCloudTorboxMylistRequestdlAndRedirect(t *testing.T) {
 	}
 	if got := rw.Header().Get("Location"); got != "https://cdn.torbox.example/files/bloodborne.pkg?sig=temp" {
 		t.Fatalf("unexpected TorBox redirect Location: %q", got)
+	}
+}
+
+func TestCloudScanEnrichesIGDBGenresScreenshotsAndVideos(t *testing.T) {
+	// Tiny valid JPEG for fake IGDB image CDN.
+	var jpgBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	img.Set(0, 0, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+	if err := jpeg.Encode(&jpgBuf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	jpgBytes := jpgBuf.Bytes()
+
+	// Fake IGDB/Twitch API server.
+	var lastSearch string
+	igdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
+		case r.URL.Path == "/games":
+			bodyBytes, _ := io.ReadAll(r.Body)
+			body := string(bodyBytes)
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(body, "search ") {
+				lastSearch = body
+				if !strings.Contains(strings.ToLower(body), "god of war") {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				_, _ = w.Write([]byte(`[{"id":19560,"name":"God of War"}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":19560,"name":"God of War","summary":"Kratos and Atreus journey.","genres":[{"name":"Action"},{"name":"Adventure"}],"cover":{"image_id":"cov1"},"screenshots":[{"image_id":"ss1"}],"videos":[{"name":"Trailer","video_id":"K0u_kAWLJOA"}]}]`))
+		case strings.HasPrefix(r.URL.Path, "/img/"):
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(jpgBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer igdb.Close()
+
+	// Simulated Feral autoindex with a raw scene filename (no HTTP Range header parsing).
+	feral := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/games/" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><body><a href="God_of_War_CUSA07408_v01.00.pkg">God_of_War_CUSA07408_v01.00.pkg</a> 01-Jan-2027 12:00 40G</body></html>`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer feral.Close()
+
+	c := config.Defaults()
+	c.DataDir = t.TempDir()
+	c.PublicURL = "http://nas:3000"
+	c.Configured = true
+	c.Admin.Username = "admin"
+	c.Admin.Email = "admin@example.com"
+	hash, _ := config.Hash("admin-test-password-123")
+	c.Admin.Hash = hash
+	c.IGDB.Enabled = true
+	c.IGDB.ClientID = "cid"
+	c.IGDB.ClientSecret = "sec"
+	c.IGDB.IntervalMS = 0
+
+	a, err := New(t.Context(), t.TempDir()+"/config.json", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.Engine().Enricher = &metadata.Service{
+		HTTP:      igdb.Client(),
+		TokenURL:  igdb.URL + "/token",
+		GamesURL:  igdb.URL + "/games",
+		ImageBase: igdb.URL + "/img/",
+		Now:       time.Now,
+	}
+	h := a.Handler(false)
+	cid, cans := testCaptcha(t, a)
+	cookie, csrf := authInfo(t, request(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "admin", "password": "admin-test-password-123",
+		"captcha_id": cid, "captcha_answer": cans,
+	}, nil, ""))
+
+	request(t, h, "PUT", "/api/v1/cloud", map[string]any{
+		"storage_mode": "cloud",
+		"sources": []map[string]any{
+			{"id": "feral-1", "name": "Feral", "provider": "feral", "enabled": true, "base_url": feral.URL + "/games/", "category": "games"},
+		},
+	}, cookie, csrf)
+
+	sw := request(t, h, "POST", "/api/v1/cloud/scan", map[string]any{"force": true}, cookie, csrf)
+	if sw.Code != 200 {
+		t.Fatalf("cloud/scan failed: %d %s", sw.Code, sw.Body.String())
+	}
+	fw := request(t, h, "GET", "/feeds/games", nil, nil, "")
+	if fw.Code != 200 {
+		t.Fatalf("feeds/games failed: %d", fw.Code)
+	}
+	body := fw.Body.String()
+	if !strings.Contains(body, `"Action"`) || !strings.Contains(body, `"Adventure"`) {
+		t.Fatalf("missing IGDB genres in cloud feed (lastSearch=%q): %s", lastSearch, body)
+	}
+	if !strings.Contains(body, `"ss1"`) || !strings.Contains(body, `"K0u_kAWLJOA"`) {
+		t.Fatalf("missing IGDB screenshots/videos in cloud feed: %s", body)
+	}
+	if !strings.Contains(body, `/covers/igdb/screenshots/CUSA07408/cov1.jpg`) {
+		t.Fatalf("missing fallback IGDB cover_url in cloud feed: %s", body)
 	}
 }

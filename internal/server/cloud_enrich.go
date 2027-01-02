@@ -13,9 +13,30 @@ import (
 	"ps4server/internal/config"
 	"ps4server/internal/ps4"
 	"ps4server/internal/scanner"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var (
+	reCloudNoiseBracket = regexp.MustCompile(`(\[[^\]]*\]|\([^)]*\))`)
+	reCloudNoiseSuffix  = regexp.MustCompile(`(?i)\b(CUSA\d{5}|[A-Z]{4}\d{5}|v\d+(?:[.\s]+\d+)*|fpkg|ps4|duplex|cyb1k|opoisso893|base|update|patch|dlc|multi\d*|eng|rus|eur|usa|jpn)\b`)
+	reCloudMultiSpace   = regexp.MustCompile(`\s+`)
+)
+
+func cloudLookupTitle(f CloudFileEntry) string {
+	if f.Inspected && strings.TrimSpace(f.Name) != "" {
+		return strings.TrimSpace(f.Name)
+	}
+	s := reCloudNoiseBracket.ReplaceAllString(f.Name, " ")
+	s = reCloudNoiseSuffix.ReplaceAllString(s, " ")
+	s = strings.NewReplacer("_", " ", "-", " ", ".", " ").Replace(s)
+	s = strings.TrimSpace(reCloudMultiSpace.ReplaceAllString(s, " "))
+	if s == "" {
+		return f.Name
+	}
+	return s
+}
 
 const cloudIconMaxBytes = 4 * 1024 * 1024
 
@@ -191,6 +212,19 @@ func (a *App) enrichCloudFiles(ctx context.Context, c config.Config, files []Clo
 	}, files, prev)
 }
 
+func sfoCategoryForCloudType(t string) string {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "game", "gd", "gda", "gdo":
+		return "gd"
+	case "update", "gp", "gdp":
+		return "gp"
+	case "dlc", "ac":
+		return "ac"
+	default:
+		return ""
+	}
+}
+
 func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, src config.CloudSource, files []CloudFileEntry, prev []CloudFileEntry) []CloudFileEntry {
 	prevByPath := map[string]CloudFileEntry{}
 	for _, pf := range prev {
@@ -224,9 +258,13 @@ func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, sr
 	}
 	var cached []scanner.Cached
 	idxByKey := map[string]int{}
+	missingTID := 0
 	for i := range files {
 		if files[i].Downloading {
 			continue
+		}
+		if strings.TrimSpace(files[i].TitleID) == "" {
+			missingTID++
 		}
 		var fwPtr *string
 		if files[i].Firmware != "" {
@@ -237,6 +275,10 @@ func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, sr
 		if files[i].PkgMeta != nil {
 			pm = *files[i].PkgMeta
 		}
+		// ps4.Classify expects PS4 SFO category codes ("gd", "gp", "ac"), NOT "game"/"update"/"dlc".
+		// Previously passing files[i].Type ("game") made ps4.Classify return "unknown", leaving
+		// titles[id] == "" inside metadata.Enrich and silently skipping ALL cloud IGDB lookups.
+		sfoCat := sfoCategoryForCloudType(files[i].Type)
 		key := "cloud/" + files[i].RelPath
 		idxByKey[key] = i
 		cached = append(cached, scanner.Cached{
@@ -248,9 +290,9 @@ func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, sr
 			Package: ps4.Package{
 				TitleID:   files[i].TitleID,
 				ContentID: files[i].ContentID,
-				Title:     files[i].Name,
+				Title:     cloudLookupTitle(files[i]),
 				Version:   files[i].Version,
-				Category:  files[i].Type,
+				Category:  sfoCat,
 				Firmware:  fwPtr,
 				Meta:      pm,
 			},
@@ -258,6 +300,9 @@ func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, sr
 	}
 	if len(cached) == 0 {
 		return files
+	}
+	if !c.IGDB.Enabled {
+		a.Engine().Log(fmt.Sprintf("Cloud IGDB enrich: reading cached metadata only (IGDB disabled; %d item(s))", len(cached)))
 	}
 	metaMap, warnings, err := enricher.Enrich(ctx, c, cached)
 	if err != nil {
@@ -267,6 +312,7 @@ func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, sr
 	for _, w := range warnings {
 		a.Engine().Log("Cloud IGDB warning: " + w)
 	}
+	matched := 0
 	for k, m := range metaMap {
 		if len(m) == 0 {
 			continue
@@ -283,5 +329,11 @@ func (a *App) enrichCloudFilesForSource(ctx context.Context, c config.Config, sr
 			}
 		}
 	}
+	for i := range files {
+		if !files[i].Downloading && len(files[i].IGDB) > 0 {
+			matched++
+		}
+	}
+	a.Engine().Log(fmt.Sprintf("Cloud IGDB enrich: %d/%d cloud item(s) matched (%d without TitleID, %d warning(s))", matched, len(cached), missingTID, len(warnings)))
 	return files
 }

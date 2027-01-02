@@ -571,6 +571,27 @@ func (a *App) runCloudScanTask(ctx context.Context, c config.Config, force bool)
 	return len(allFiles), totalBytes, nil
 }
 
+func igdbCoverURL(igdbObj map[string]any) string {
+	if igdbObj == nil {
+		return ""
+	}
+	if rawCover, ok := igdbObj["cover_url"].(string); ok && strings.TrimSpace(rawCover) != "" {
+		return strings.TrimSpace(rawCover)
+	}
+	if media, ok := igdbObj["media"].(map[string]any); ok {
+		if cov, ok := media["cover"].(map[string]any); ok {
+			if u, ok := cov["url"].(string); ok && strings.TrimSpace(u) != "" {
+				return strings.TrimSpace(u)
+			}
+			if u, ok := cov["source_url"].(string); ok && strings.TrimSpace(u) != "" {
+				return strings.TrimSpace(u)
+			}
+		}
+	}
+	return ""
+}
+
+// buildCloudCatalogs builds feeds from indexed cloud PKG entries.
 func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 	out := map[string]scanner.Catalog{}
 	sources := effectiveCloudSources(c)
@@ -661,8 +682,7 @@ func (a *App) buildCloudCatalogs(c config.Config) map[string]scanner.Catalog {
 		}
 		// Fall back to IGDB cover URL when no embedded icon0.png was extracted.
 		if coverPtr == nil {
-			if rawCover, ok := igdbObj["cover_url"].(string); ok && strings.TrimSpace(rawCover) != "" {
-				cu := strings.TrimSpace(rawCover)
+			if cu := igdbCoverURL(igdbObj); cu != "" {
 				coverPtr = &cu
 			}
 		}
